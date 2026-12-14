@@ -1,0 +1,4 @@
+# 建图录包用：传感器话题按"尽力送达"订阅。用"可靠送达"在发布端先发时会一直落后（2026-10-13 实测 IMU 落后约 5 s）
+/rslidar_points_init: {history: keep_last, depth: 10, reliability: best_effort, durability: volatile}
+/rslidar_imu_init: {history: keep_last, depth: 1000, reliability: best_effort, durability: volatile}
+/ctrl_fb: {history: keep_last, depth: 100, reliability: best_effort, durability: volatile}

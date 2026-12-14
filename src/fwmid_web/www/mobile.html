@@ -1,0 +1,406 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>捡垃圾机器人（手机版）</title>
+<link rel="icon" href="data:,">
+<!-- 2026-11-01 用户："手机页面，一键启动全套（开始，暂停继续，停止，配合地图）不需要看日志，不需要建图，紧急停止"。
+     一屏：状态一句话 + 地图（车 / 操作区 / 路线）+ 底部固定按钮（一键启动全套 → 开始 → 暂停/继续 → 停止）+ 急停。
+     一键启动同简单版：开导航 → 认位置（认不准自动定位一次）→ 开捡垃圾。认不准时地图下才出「自动定位 / 手指点位置」。
+     11-06（59 车）用户："会生成的路线的部分删掉"、"现在运行的点巡逻途径点为主"：开始 = 按车上保存的巡逻路径点走（在完整版 / 全套页里点、保存），
+     地图上画操作区和路径点；删了多区顺序扫 / 圈数 / 自动覆盖路线。 -->
+<style>
+:root{--bg:#f3f4f6;--card:#fff;--fg:#111827;--muted:#4b5563;--line:#d1d5db;--soft:#e5e7eb;--go:#15803d;--goL:#22c55e;--warn:#c2410c;--warnL:#f59e0b;--bad:#b91c1c;--blue:#1d4ed8;--stop:#374151;--mapbg:#e5e7eb;--shade:rgba(0,0,0,.45)}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:#0f1115;--card:#1a1d24;--fg:#f3f4f6;--muted:#cbd5e1;--line:#374151;--soft:#262a33;--stop:#4b5563;--mapbg:#20242c}}
+:root[data-theme="dark"]{--bg:#0f1115;--card:#1a1d24;--fg:#f3f4f6;--muted:#cbd5e1;--line:#374151;--soft:#262a33;--stop:#4b5563;--mapbg:#20242c}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--fg)}
+body{font:17px/1.45 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;padding-bottom:calc(104px + env(safe-area-inset-bottom))}
+header{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:10px;padding:10px 16px;padding-top:calc(10px + env(safe-area-inset-top));background:var(--card);border-bottom:1px solid var(--line)}
+header h1{font-size:19px;margin:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.conn{font-size:14px;color:var(--muted);white-space:nowrap}
+.dot{display:inline-block;width:11px;height:11px;border-radius:50%;background:var(--bad);margin-right:5px;vertical-align:-1px}.dot.on{background:var(--goL)}
+main{max-width:560px;margin:0 auto;padding:12px 16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin-bottom:12px}
+.big{display:flex;gap:12px;align-items:center}
+.light{width:44px;height:44px;border-radius:50%;flex:none;background:#9ca3af}
+.light.go{background:var(--goL)}.light.busy{background:var(--blue)}.light.warn{background:var(--warnL)}.light.bad{background:var(--bad)}
+#say{font-size:23px;font-weight:800;line-height:1.25}
+#sub{font-size:15px;color:var(--muted);margin-top:4px;white-space:pre-line}
+.bar{height:10px;border-radius:5px;background:var(--soft);overflow:hidden;margin-top:12px}.bar>div{height:100%;background:var(--goL);width:0}
+.counts{display:flex;gap:8px;margin-top:12px}
+.stat{flex:1;background:var(--soft);border-radius:12px;padding:6px;text-align:center}
+.stat b{display:block;font-size:20px}.stat span{font-size:12px;color:var(--muted)}
+.mapcard{padding:0;overflow:hidden}
+.mapbox{position:relative;background:var(--mapbg);height:min(52vh,430px);touch-action:none;overflow:hidden}
+.mapbox canvas{display:block;width:100%;height:100%;touch-action:none}
+.mapctl{position:absolute;right:8px;top:8px;display:flex;flex-direction:column;gap:6px}
+.mapctl button{font:inherit;font-size:13px;padding:6px 9px;border-radius:9px;border:1px solid var(--line);background:var(--card);color:var(--fg);opacity:.92}
+.mapctl button.on{background:var(--blue);color:#fff;border-color:var(--blue)}
+.maptip{position:absolute;left:8px;bottom:8px;right:8px;font-size:13px;color:var(--fg);background:var(--card);opacity:.92;border-radius:9px;padding:6px 8px;pointer-events:none}
+.maptip:empty{display:none}
+#locBtns{display:flex;gap:10px;padding:12px 14px}
+#locBtns:empty{display:none}
+#locBtns button{flex:1}
+button.b{font:inherit;font-size:18px;font-weight:700;min-height:56px;padding:8px 12px;border-radius:14px;border:0;color:#fff;background:var(--blue);cursor:pointer}
+button.b.go{background:var(--go)}button.b.warn{background:var(--warn)}button.b.stop{background:var(--stop)}button.b.bad{background:var(--bad)}
+button.b.ghost{background:transparent;color:var(--fg);border:1.5px solid var(--line);font-weight:600}
+button.b:disabled{opacity:.45;cursor:default}
+#dock{position:fixed;left:0;right:0;bottom:0;z-index:7;background:var(--card);border-top:1px solid var(--line);padding:10px 12px;padding-bottom:calc(10px + env(safe-area-inset-bottom))}
+#dock .in{max-width:560px;margin:0 auto;display:grid;grid-template-columns:1fr 1fr 84px;gap:10px;align-items:stretch}
+#acts{grid-column:1 / 3;display:flex;gap:10px}#acts>button{flex:1}
+#estop{min-height:64px;border-radius:16px;border:3px solid #fff;outline:2px solid var(--bad);background:var(--bad);color:#fff;font:800 17px/1.15 sans-serif}
+#modal{position:fixed;inset:0;z-index:20;background:var(--shade);display:flex;align-items:center;justify-content:center;padding:16px}
+#modal[hidden]{display:none}
+#modal .box{background:var(--card);border-radius:18px;padding:18px;max-width:420px;width:100%}
+#mText{font-size:17px;white-space:pre-line;margin-bottom:14px}
+#modal .btns{display:flex;flex-direction:column;gap:10px}
+#toast{position:fixed;left:16px;right:16px;top:calc(62px + env(safe-area-inset-top));z-index:15;background:var(--stop);color:#fff;border-radius:12px;padding:10px 14px;font-size:15px;text-align:center;opacity:0;transition:opacity .2s;pointer-events:none}
+#toast.show{opacity:.96}
+</style>
+</head>
+<body>
+<header>
+  <h1>捡垃圾机器人</h1>
+  <span class="conn"><span id="dot" class="dot"></span><span id="conn">连接中…</span></span>
+</header>
+<main>
+  <div class="card">
+    <div class="big"><div id="light" class="light"></div><div><div id="say">连接中…</div><div id="sub"></div></div></div>
+    <div id="bar" class="bar" hidden><div></div></div>
+    <div id="counts" class="counts" hidden><div class="stat"><b id="n1">0</b><span>可回收</span></div><div class="stat"><b id="n2">0</b><span>其他</span></div><div class="stat"><b id="n3">0</b><span>有害</span></div></div>
+  </div>
+  <div class="card mapcard">
+    <div class="mapbox"><canvas id="cv"></canvas>
+      <div class="mapctl"><button data-act="follow">跟着车</button><button data-act="fit">全图</button></div>
+      <div class="maptip" id="tip"></div></div>
+    <div id="locBtns"></div>
+  </div>
+</main>
+<div id="dock"><div class="in"><div id="acts"></div><button id="estop" aria-label="紧急停车">紧急<br>停车</button></div></div>
+<div id="modal" hidden><div class="box"><div id="mText"></div><div class="btns"><button id="mYes" class="b">确定</button><button id="mNo" class="b ghost">取消</button></div></div></div>
+<div id="toast"></div>
+
+<script src="roslib.min.js"></script>
+<script src="zones.js"></script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const apiBase = (location.protocol === "file:" || !location.hostname) ? "http://localhost:8090" : "";
+const store = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } },
+                set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { } } };
+async function getJson(path) { return (await fetch(apiBase + path, { cache: "no-store" })).json(); }
+async function postJson(path, body) {
+  try { const r = await fetch(apiBase + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); return await r.json(); }
+  catch (e) { return { ok: false, msg: "连不上网页服务" }; }
+}
+let toastT = null;
+function toast(s) { const t = $("toast"); t.textContent = s; t.classList.add("show"); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("show"), 3500); }
+function ask(text, yes = "确定", no = "取消", danger = false) {
+  return new Promise(res => {
+    $("mText").textContent = text; $("mYes").textContent = yes; $("mNo").textContent = no; $("mNo").hidden = !no;
+    $("mYes").className = "b" + (danger ? " bad" : ""); $("modal").hidden = false;
+    $("mYes").onclick = () => { $("modal").hidden = true; res(true); };
+    $("mNo").onclick = () => { $("modal").hidden = true; res(false); };
+  });
+}
+
+// ---------- 状态（从网页服务拉；车 → 页面不走 rosbridge） ----------
+const V = { live: false, ros: false, trash: null, trashNode: null, pose: null, cov: null, nav: undefined, status: null, loc: null, relocBusy: false,
+            mapping: false, map: null, zone: null, prep: false, prepMsg: "" };
+let covVer = "", liveBusy = false;
+const RUN_STATES = new Set(["PATROL", "FOUND", "APPROACH", "ARRIVE", "OBSERVE", "GRASP", "PLACE"]);
+const navOn = () => !!(V.status && V.status.nav && V.status.nav.running);
+const trashOn = () => !!(V.status && V.status.trash && V.status.trash.running && V.trashNode !== false);
+const locLevel = () => V.loc && V.loc.level;
+const locOk = () => locLevel() === "好" || locLevel() === "一般";
+const patrolling = () => !!(V.trash && RUN_STATES.has(V.trash.state));
+
+async function pollLive() {
+  if (document.hidden || liveBusy) return;
+  liveBusy = true;
+  try {
+    const j = await getJson(`/api/live?cov_v=${covVer}`);
+    V.live = true;
+    V.pose = j.pose ? { x: j.pose[0], y: j.pose[1], yaw: j.pose[2] } : null;
+    V.nav = (j.nav || {})["/navigate_to_pose"]; V.trashNode = (j.nodes || {}).trash;
+    if (j.trash) { try { V.trash = JSON.parse(j.trash); } catch (e) { } } else V.trash = null;
+  } catch (e) { V.live = false; }
+  liveBusy = false; render();
+}
+async function pollStatus() { try { V.status = await getJson("/api/status"); } catch (e) { V.status = null; } }
+async function pollLoc() { try { const j = await getJson("/api/loc"); V.loc = j.health || null; V.relocBusy = !!j.busy; } catch (e) { V.loc = null; } }
+async function pollZone() { try { const j = await getJson("/api/zone"); V.zone = j.poly || j.zone || null; } catch (e) { } }
+async function pollMapping() { try { const j = await getJson("/api/mapping"); V.mapping = !!(j && (j.running || j.busy)); } catch (e) { V.mapping = false; } }
+let mapVer = 0;
+async function pollMap() {
+  try {
+    const j = await getJson("/api/map?v=" + mapVer);
+    if (!j.png || j.same) return;
+    const img = new Image();
+    img.onload = () => { V.map = { img, w: j.width, h: j.height, res: j.resolution, ox: j.origin[0], oy: j.origin[1] }; mapVer = j.ver; if (!view.fitted) view.fit(); view.draw(); };
+    img.src = "data:image/png;base64," + j.png;
+  } catch (e) { }
+}
+
+// ---------- 连车（rosbridge：只发指令） ----------
+let ros = null; const T = {};
+const topic = (name, type) => new ROSLIB.Topic({ ros, name, messageType: type });
+function connect() {
+  const url = store.get("fwmid_ws") || (location.hostname ? `ws://${location.hostname}:9090` : "ws://localhost:9090");
+  try { ros = new ROSLIB.Ros({ url }); } catch (e) { setTimeout(connect, 3000); return; }
+  ros.on("connection", () => {
+    T.trash = topic("/trash/command", "std_msgs/msg/String"); T.goal = topic("/goal_pose_raw", "geometry_msgs/msg/PoseStamped");
+    T.init = topic("/initialpose", "geometry_msgs/msg/PoseWithCovarianceStamped"); T.cmd = topic("/cmd_vel", "geometry_msgs/msg/Twist");
+    T.door = topic("/door_prealign/cancel", "std_msgs/msg/Empty");
+    V.ros = true; render(); });
+  ros.on("close", () => { V.ros = false; render(); setTimeout(connect, 3000); });
+  ros.on("error", () => { V.ros = false; render(); });
+}
+const poseMsg = (x, y, a) => ({ header: { frame_id: "map", stamp: { sec: 0, nanosec: 0 } }, pose: { position: { x, y, z: 0 }, orientation: { x: 0, y: 0, z: Math.sin(a / 2), w: Math.cos(a / 2) } } });
+function trashCmd(c) { if (V.ros && T.trash) T.trash.publish({ data: c }); }
+function cancelOnce() {
+  if (!V.ros) return;
+  if (T.door) T.door.publish({});
+  const zero = { goal_info: { goal_id: { uuid: new Array(16).fill(0) }, stamp: { sec: 0, nanosec: 0 } } };
+  ["/navigate_to_pose", "/navigate_through_poses", "/follow_path", "/spin", "/backup", "/drive_on_heading", "/axis_drive", "/lateral_shift"].forEach(a =>
+    new ROSLIB.Service({ ros, name: a + "/_action/cancel_goal", serviceType: "action_msgs/srv/CancelGoal" }).callService(zero, () => {}, () => {}));
+}
+let hold = null;
+function stopHold() { if (hold) { clearInterval(hold.iv); hold = null; } }
+
+// ---------- 地图（单指拖、双指缩放、双击全图；认不准位置时可用手指点车在哪） ----------
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const view = {
+  cv: $("cv"), s: 20, cx: 0, cy: 0, fitted: false, follow: true, mode: "pan", pend: null, ptrs: new Map(), g: null, lastTap: 0, userMoved: 0,
+  size() { const r = this.cv.getBoundingClientRect(); return [r.width, r.height]; },
+  w2s(x, y) { const [W, H] = this.size(); return [W / 2 + (x - this.cx) * this.s, H / 2 - (y - this.cy) * this.s]; },
+  s2w(px, py) { const [W, H] = this.size(); return [this.cx + (px - W / 2) / this.s, this.cy - (py - H / 2) / this.s]; },
+  fit() {
+    const m = V.map, [W, H] = this.size(); if (!m || !W) return;
+    const b = bboxOfMap(m) || [m.ox, m.ox + m.w * m.res, m.oy, m.oy + m.h * m.res];
+    this.cx = (b[0] + b[1]) / 2; this.cy = (b[2] + b[3]) / 2;
+    this.s = Math.max(2, Math.min(W / (b[1] - b[0] + 2), H / (b[3] - b[2] + 2))); this.fitted = true;
+  },
+  local(e) { const r = this.cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; },
+  down(e) {
+    this.cv.setPointerCapture(e.pointerId); const p = this.local(e); this.ptrs.set(e.pointerId, p);
+    if (this.ptrs.size === 1) {
+      this.g = { p0: p, c0: [this.cx, this.cy], moved: false };
+      if (this.mode === "pose") { const w = this.s2w(...p); this.pend = { x0: w[0], y0: w[1], x1: w[0], y1: w[1], drawing: true }; this.draw(); }
+    } else if (this.ptrs.size === 2) {
+      const [a, b] = [...this.ptrs.values()]; if (this.pend && this.pend.drawing) this.pend = null;
+      this.g = { pinch: true, d0: Math.hypot(a[0] - b[0], a[1] - b[1]), s0: this.s, w0: this.s2w((a[0] + b[0]) / 2, (a[1] + b[1]) / 2) };
+    }
+  },
+  move(e) {
+    if (!this.ptrs.has(e.pointerId) || !this.g) return; const p = this.local(e); this.ptrs.set(e.pointerId, p);
+    if (this.g.pinch && this.ptrs.size >= 2) {
+      const [a, b] = [...this.ptrs.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]), m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      this.s = Math.max(2, Math.min(400, this.g.s0 * d / Math.max(10, this.g.d0)));
+      const [W, H] = this.size(); this.cx = this.g.w0[0] - (m[0] - W / 2) / this.s; this.cy = this.g.w0[1] + (m[1] - H / 2) / this.s;
+      this.userMoved = Date.now(); this.draw(); return;
+    }
+    if (Math.hypot(p[0] - this.g.p0[0], p[1] - this.g.p0[1]) > 6) this.g.moved = true;
+    if (this.pend && this.pend.drawing) { const w = this.s2w(...p); this.pend.x1 = w[0]; this.pend.y1 = w[1]; this.draw(); return; }
+    if (this.mode === "pan" && this.g.moved) {
+      this.cx = this.g.c0[0] - (p[0] - this.g.p0[0]) / this.s; this.cy = this.g.c0[1] + (p[1] - this.g.p0[1]) / this.s; this.userMoved = Date.now(); this.draw();
+    }
+  },
+  up(e) {
+    const g = this.g; this.ptrs.delete(e.pointerId);
+    if (this.ptrs.size) { if (g && g.pinch) this.g = null; return; }
+    this.g = null; if (!g) return;
+    if (this.pend && this.pend.drawing) { this.pend.drawing = false; render(); return; }
+    if (!g.moved && this.mode === "pan") { const t = Date.now(); if (t - this.lastTap < 320) { this.follow = false; this.fit(); syncCtl(); this.draw(); } this.lastTap = t; }
+  },
+  setMode(m) { this.mode = m; this.pend = null; this.draw(); },
+  draw() {
+    const cv = this.cv, [W, H] = this.size(); if (!W || !H) return;
+    const dpr = window.devicePixelRatio || 1; if (cv.width !== Math.round(W * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+    if (this.follow && V.pose && Date.now() - this.userMoved > 8000) { this.cx = V.pose.x; this.cy = V.pose.y; }
+    const c = cv.getContext("2d"); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H);
+    const m = V.map;
+    if (m) { const [a, b] = this.w2s(m.ox, m.oy + m.h * m.res); c.imageSmoothingEnabled = this.s < 20; c.drawImage(m.img, a, b, m.w * m.res * this.s, m.h * m.res * this.s); }
+    else { c.fillStyle = css("--muted"); c.font = "15px sans-serif"; c.fillText("导航开了才有地图", 12, 24); }
+    drawZones(c, this);
+    if (this.pend) drawPend(c, this, this.pend);
+    if (V.pose) drawCar(c, this, V.pose);
+    const meters = [0.5, 1, 2, 5, 10, 20, 50].find(v => v * this.s >= 60) || 50, L = meters * this.s;
+    c.strokeStyle = css("--fg"); c.lineWidth = 2; c.beginPath(); c.moveTo(10, 30); c.lineTo(10 + L, 30); c.stroke();
+    c.fillStyle = css("--fg"); c.font = "12px sans-serif"; c.fillText(meters + " 米", 12, 24);
+  },
+};
+["pointerdown", "pointermove", "pointerup", "pointercancel"].forEach(ev => view.cv.addEventListener(ev, e => view[ev === "pointerdown" ? "down" : ev === "pointermove" ? "move" : "up"](e)));
+view.cv.addEventListener("contextmenu", e => e.preventDefault());
+new ResizeObserver(() => view.draw()).observe(view.cv.parentElement);
+function syncCtl() { document.querySelectorAll(".mapctl button[data-act=follow]").forEach(b => b.classList.toggle("on", view.follow)); }
+document.querySelectorAll(".mapctl button").forEach(b => b.onclick = () => {
+  if (b.dataset.act === "fit") { view.follow = false; view.fit(); } else { view.follow = !view.follow; view.userMoved = 0; }
+  syncCtl(); view.draw(); });
+syncCtl();
+function bboxOfMap(m) {   // 有图的那块（全图只缩放到有内容的地方）
+  if (m.bbox !== undefined) return m.bbox;
+  try {
+    const k = Math.max(1, Math.ceil(Math.max(m.w, m.h) / 400)), w = Math.ceil(m.w / k), h = Math.ceil(m.h / k);
+    const cv = document.createElement("canvas"); cv.width = w; cv.height = h; const c = cv.getContext("2d"); c.drawImage(m.img, 0, 0, w, h);
+    const d = c.getImageData(0, 0, w, h).data; let x0 = w, x1 = -1, y0 = h, y1 = -1;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (d[(y * w + x) * 4 + 3] > 200) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    m.bbox = x1 < 0 ? null : [m.ox + x0 * k * m.res, m.ox + (x1 + 1) * k * m.res, m.oy + (h - y1 - 1) * k * m.res, m.oy + (h - y0) * k * m.res];
+  } catch (e) { m.bbox = null; }
+  return m.bbox;
+}
+function drawCar(c, v, p) {
+  const [x, y] = v.w2s(p.x, p.y), r = Math.max(9, 0.45 * v.s);
+  c.save(); c.translate(x, y); c.rotate(-p.yaw);
+  c.fillStyle = "rgba(29,78,216,.9)"; c.strokeStyle = "#fff"; c.lineWidth = 2;
+  c.beginPath(); c.moveTo(r, 0); c.lineTo(-r * 0.7, r * 0.6); c.lineTo(-r * 0.4, 0); c.lineTo(-r * 0.7, -r * 0.6); c.closePath(); c.fill(); c.stroke(); c.restore();
+}
+function drawPend(c, v, P) {
+  const [a, b] = v.w2s(P.x0, P.y0), [e, f] = v.w2s(P.x1, P.y1);
+  c.strokeStyle = "#16a34a"; c.fillStyle = "#16a34a"; c.lineWidth = 3;
+  c.beginPath(); c.arc(a, b, 9, 0, 2 * Math.PI); c.fill();
+  if (Math.hypot(e - a, f - b) > 8) { c.beginPath(); c.moveTo(a, b); c.lineTo(e, f); c.stroke(); const t = Math.atan2(f - b, e - a);
+    c.beginPath(); c.moveTo(e, f); c.lineTo(e - 12 * Math.cos(t - 0.5), f - 12 * Math.sin(t - 0.5)); c.lineTo(e - 12 * Math.cos(t + 0.5), f - 12 * Math.sin(t + 0.5)); c.closePath(); c.fill(); }
+}
+const mis = () => (V.trash && V.trash.mission) || {};   // 车上保存的巡逻路径点任务
+function zoneList() {   // 车上存的那个操作区
+  return V.zone && FWZones.normZone(V.zone) ? [{ zone: V.zone, corner: "auto" }] : [];
+}
+function drawZones(c, v) {   // 操作区（绿框）+ 保存的巡逻路径点（蓝点，编号 = 走的顺序；虚线 = 车要走的顺序）
+  zoneList().forEach(q => {
+    const P = FWZones.zonePoints(q.zone); if (!P || !P.length) return;
+    c.beginPath(); P.forEach((p, k) => { const [x, y] = v.w2s(p[0], p[1]); k ? c.lineTo(x, y) : c.moveTo(x, y); }); c.closePath();
+    c.fillStyle = "rgba(34,197,94,.10)"; c.fill(); c.strokeStyle = "#16a34a"; c.lineWidth = 2.5; c.setLineDash([9, 5]); c.stroke(); c.setLineDash([]);
+  });
+  const M = mis(), W = M.enabled ? (M.waypoints || []) : [];
+  if (!W.length) return;
+  const from = M.running || (V.trash && V.trash.state === "PAUSED") ? Math.min(M.next_index || 0, W.length) : 0;
+  c.strokeStyle = "rgba(29,78,216,.7)"; c.lineWidth = 2; c.setLineDash([6, 4]); c.beginPath();
+  W.slice(from).forEach((p, i) => { const [x, y] = v.w2s(p[0], p[1]); i ? c.lineTo(x, y) : c.moveTo(x, y); }); c.stroke(); c.setLineDash([]);
+  W.forEach((p, i) => { const [x, y] = v.w2s(p[0], p[1]); c.fillStyle = i < from ? "#94a3b8" : "#1d4ed8"; c.beginPath(); c.arc(x, y, 9, 0, 2 * Math.PI); c.fill();
+    c.fillStyle = "#fff"; c.font = "bold 11px sans-serif"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(String(i + 1), x, y + 0.5); c.textAlign = "start"; c.textBaseline = "alphabetic"; });
+}
+
+// ---------- 按钮 ----------
+async function runAction(action) { return postJson("/api/run", { action }); }
+async function until(f, sec) { const t0 = Date.now(); while (Date.now() - t0 < sec * 1000) { await pollStatus(); await pollLoc(); if (f()) return true; await new Promise(r => setTimeout(r, 1500)); } return false; }
+function prepSay(s) { V.prepMsg = s; render(); }
+async function startAll() {   // 一键启动全套：开导航 → 认位置（不行自动定位一次）→ 开捡垃圾（真抓）。同简单版
+  if (V.prep) return;
+  V.prep = true; prepSay("正在启动…");
+  try {
+    if (!navOn()) {
+      prepSay("第 1 步：打开导航（大约半分钟）");
+      const j = await runAction("nav_start");
+      if (j && j.ok === false && !/已经在跑/.test(j.msg || "")) throw "导航打不开：" + (j.msg || "");
+      if (!await until(navOn, 120)) throw "导航两分钟没打开，请找管理员";
+    }
+    prepSay("第 2 步：认位置");
+    if (!await until(locOk, 40)) {
+      prepSay("第 2 步：位置没认准，正在自动找（车停着不动）");
+      await runAction("relocalize");
+      if (!await until(locOk, 45)) throw "LOC";
+    }
+    if (!trashOn()) {
+      if (!await ask("马上要打开捡垃圾，机械臂会伸出来抓垃圾。\n请看一下：机器人旁边没有人、机械臂周围没有东西？", "没有人，打开", "先不开")) throw "还没打开捡垃圾（你点了先不开）";
+      prepSay("第 3 步：打开捡垃圾（大约 1 分钟）");
+      const j = await runAction("trash_grasp");
+      if (j && j.ok === false) throw "捡垃圾打不开：" + (j.msg || "");
+      if (!await until(() => trashOn() && V.trash, 150)) throw "捡垃圾两分钟半没打开，请找管理员";
+    }
+    V.prepMsg = "";
+    toast("全套启动好了，可以按「开始」");
+  } catch (e) { V.prepMsg = String(e); }
+  V.prep = false; render();
+}
+async function startPick() {
+  stopHold();
+  const M = mis();
+  if (!M.enabled || !(M.waypoints || []).length) { toast("还没有巡逻路径点：请在电脑完整版或全套页里画区、点路径点并保存"); return; }
+  if (V.trash && V.trash.state === "PAUSED" && !await ask("现在是暂停。按「重新开始」= 从第 1 个路径点重来；想接着走请按「继续」", "重新开始", "取消")) return;
+  trashCmd("start"); render();
+}
+async function stopPick() {
+  if (!await ask("车停下（路径点和没捡完的垃圾都记着，之后可以按「继续」）。\n确定停止吗？", "停止", "不停了")) return;
+  trashCmd("stop"); render();
+}
+function resume() { stopHold(); trashCmd("resume"); render(); }
+function sendInitPose(P) {
+  const yaw = Math.hypot(P.x1 - P.x0, P.y1 - P.y0) > 0.2 ? Math.atan2(P.y1 - P.y0, P.x1 - P.x0) : (V.pose ? V.pose.yaw : 0);
+  const m = poseMsg(P.x0, P.y0, yaw); m.pose = { pose: m.pose, covariance: [0.25,0,0,0,0,0, 0,0.25,0,0,0,0, 0,0,0,0,0,0, 0,0,0,0,0,0, 0,0,0,0,0,0, 0,0,0,0,0,0.0685] };
+  if (!V.ros || !T.init) { toast("还没连上机器人"); return false; }
+  T.init.publish(m); toast("已告诉车它在哪，等几秒看位置对不对"); return true;
+}
+$("estop").onclick = () => {   // 同简单版：停捡垃圾、15 秒内连续取消所有导航、连发 2 秒零速。不问，马上停
+  trashCmd("stop"); stopHold();
+  const t0 = Date.now(); cancelOnce();
+  hold = { t0, iv: setInterval(() => { if (Date.now() - t0 > 15000) { stopHold(); render(); return; } cancelOnce(); render(); }, 300) };
+  let k = 0; const iv = setInterval(() => { if (V.ros && T.cmd) T.cmd.publish({ linear: { x: 0, y: 0, z: 0 }, angular: { x: 0, y: 0, z: 0 } }); if (++k > 20) clearInterval(iv); }, 100);
+  toast("已紧急停车"); render();
+};
+
+// ---------- 画面：一句大白话 + 底部只放现在该按的按钮 ----------
+const DOING = { FOUND: "看到垃圾了，正在过去", APPROACH: "看到垃圾了，正在过去", ARRIVE: "正在捡垃圾", OBSERVE: "正在看清楚是什么垃圾", GRASP: "正在捡垃圾", PLACE: "正在把垃圾放进箱子" };
+function btn(label, cls, fn, disabled) { const b = document.createElement("button"); b.className = "b " + (cls || ""); b.textContent = label; if (fn) b.onclick = fn; if (disabled) b.disabled = true; return b; }
+function render() {
+  $("dot").classList.toggle("on", V.live && V.ros);
+  $("conn").textContent = !V.live ? "连不上" : V.ros ? "已连上" : "连接中…";
+  if (V.prepMsg === "LOC" && locOk()) V.prepMsg = "";
+  const t = V.trash, M = mis(), nW = (M.waypoints || []).length, mOn = !!M.enabled && nW > 0, act = mOn && !!M.running, paused = mOn && !act && t && t.state === "PAUSED", others = !act && patrolling();
+  const ready = navOn() && locOk() && trashOn(), locBad = navOn() && !locOk();
+  let light = "", say = "", sub = "", acts = [];
+  if (!V.live) { light = "bad"; say = "连不上机器人"; sub = "看看手机连的是不是机器人那个 WiFi"; }
+  else if (V.mapping) { light = "busy"; say = "车在建图"; sub = "建完图才能捡垃圾"; }
+  else if (hold) { light = "bad"; say = "已经紧急停车"; sub = `${Math.max(0, 15 - Math.round((Date.now() - hold.t0) / 1000))} 秒内车不会自己动` + (paused ? "\n没事了按「继续」" : ""); if (paused) acts = [btn("继续", "go", resume)]; }
+  else if (V.prep) { light = "busy"; say = "正在启动全套…"; sub = V.prepMsg; acts = [btn("正在启动…", "", null, true)]; }
+  else if (act || paused || others) {
+    if (paused) { light = "warn"; say = "暂停了"; sub = "要接着走，按「继续」"; }
+    else if (t) { light = t.state === "PATROL" ? "go" : "busy"; say = DOING[t.state] || "正在按路径点巡逻"; }
+    if (act) sub = `第 ${Math.min((M.next_index || 0) + 1, nW)} / ${nW} 个路径点`;
+    if (others) sub = "（是从别的页面开始的，这里只能「停止」）";
+    if (paused) acts = [btn("继续", "go", resume), btn("停止", "stop", stopPick)];
+    else if (others) acts = [btn("停止", "stop", stopPick)];
+    else acts = [btn("暂停", "warn", () => { trashCmd("pause"); toast("等手上这个垃圾处理完就停"); render(); }), btn("停止", "stop", stopPick)];
+  }
+  else if (!ready) {
+    if (locBad) { light = "warn"; say = "机器人没认准自己在哪"; sub = "点地图下面的「自动定位」；还不行就「手指点位置」"; }
+    else { say = navOn() || trashOn() ? "还没全部启动" : "机器人没启动"; sub = V.prepMsg && V.prepMsg !== "LOC" ? V.prepMsg : "按下面的「一键启动全套」"; }
+    acts = [btn("一键启动全套", "", startAll)];
+  }
+  else if (t && t.state === "DONE" && mOn) { light = "go"; say = "路径点都走完了！"; sub = (t.detail || "").slice(0, 80); acts = [btn("再来一轮", "go", startPick)]; }
+  else if (t && t.state === "FAILED") { light = "bad"; say = "上一次出了点问题"; sub = (t.detail || "").slice(0, 80); acts = [btn("开始", "go", startPick, !mOn)]; }
+  else {
+    light = mOn ? "go" : ""; say = mOn ? "准备好了" : "还没有巡逻路径点";
+    sub = mOn ? `按「开始」：按地图上 ${nW} 个蓝色路径点的顺序走` : "请在电脑完整版或全套页里画操作区、点巡逻路径点并保存";
+    acts = [btn("开始", "go", startPick, !mOn)];
+  }
+  $("light").className = "light" + (light ? " " + light : ""); $("say").textContent = say; $("sub").textContent = sub;
+  $("acts").replaceChildren(...acts);
+  $("bar").hidden = true;
+  const tot = (t && t.counts) || null;
+  $("counts").hidden = !(tot && (act || others || paused || (t && t.state === "DONE")));
+  if (tot) { $("n1").textContent = tot.recyclable || 0; $("n2").textContent = tot.non_recyclable || 0; $("n3").textContent = tot.hazardous || 0; }
+  // 认不准位置时才出：地图下面「自动定位 / 手指点位置」
+  const lb = [];
+  if (view.mode === "pose") {
+    $("tip").textContent = view.pend && !view.pend.drawing ? "看箭头对不对（箭头 = 车头朝向），对就按「就是这里」" : "用手指按住车在的地方，往车头朝的方向拖一下再松手";
+    lb.push(btn("就是这里", "go", () => { if (sendInitPose(view.pend)) { view.setMode("pan"); render(); } }, !view.pend || view.pend.drawing), btn("取消", "ghost", () => { view.setMode("pan"); render(); }));
+  } else {
+    $("tip").textContent = "";
+    if (V.live && locBad && !V.mapping && !V.prep && !act) {
+      lb.push(btn(V.relocBusy ? "正在找位置…" : "自动定位", "", () => runAction("relocalize").then(j => { toast(j.msg || ""); pollLoc(); }), V.relocBusy),
+              btn("手指点位置", "ghost", () => { view.setMode("pose"); render(); }));
+    }
+  }
+  $("locBtns").replaceChildren(...lb);
+  view.draw();
+}
+setInterval(pollLive, 700); setInterval(pollStatus, 2000); setInterval(pollLoc, 3000); setInterval(pollZone, 10000);
+setInterval(pollMapping, 5000); setInterval(() => pollMap(), 3000);
+setInterval(render, 1000);
+connect(); pollStatus(); pollLoc(); pollZone(); pollMapping(); pollMap(); pollLive(); render();
+</script>
+</body>
+</html>

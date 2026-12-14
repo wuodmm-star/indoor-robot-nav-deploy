@@ -1,0 +1,13 @@
+<!-- Ordered point patrol: same Free2D / CoverageFollow as coverage navigation.
+     No Lattice/Dubins radius or arc recovery. The mission retries the same point
+     on failure; Nav2 planner/controller keep their obstacle checks. -->
+<root main_tree_to_execute="MainTree">
+  <BehaviorTree ID="MainTree">
+    <PipelineSequence name="PointPatrolWithReplanning">
+      <RateController hz="1.0">
+        <ComputePathToPose goal="{goal}" path="{path}" planner_id="Free2D"/>
+      </RateController>
+      <FollowPath path="{path}" controller_id="CoverageFollow" goal_checker_id="general_goal_checker"/>
+    </PipelineSequence>
+  </BehaviorTree>
+</root>

@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>车头相机 · 外参标定</title>
+<style>
+  :root{--bg:#0f1115;--panel:#171a21;--line:#2a2f3a;--fg:#e6e9ef;--muted:#8b93a3;
+        --accent:#3f7dfb;--ok:#22c55e;--warn:#eab308;--bad:#ef4444}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,"Microsoft YaHei",sans-serif}
+  header{padding:12px 16px;border-bottom:1px solid var(--line);display:flex;align-items:baseline;gap:12px}
+  header h1{font-size:18px;margin:0}
+  header span{color:var(--muted);font-size:12px}
+  main{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:14px;padding:14px}
+  @media (max-width:1100px){main{grid-template-columns:1fr}}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px}
+  .card h2{font-size:14px;margin:0 0 8px;color:var(--muted);font-weight:600}
+  .view{position:relative;width:100%;background:#000;border-radius:8px;overflow:hidden}
+  .view img,.view canvas{display:block;width:100%;height:auto}
+  .view canvas{position:absolute;left:0;top:0}
+  .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}
+  input,button,select{font:inherit;color:var(--fg);background:#12151b;border:1px solid var(--line);
+        border-radius:6px;padding:6px 9px}
+  input[type=number]{width:88px}
+  button{cursor:pointer}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  .hint{font-size:12px;color:var(--muted)}
+  .kv{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;font-size:12px;color:var(--muted)}
+  .kv b{color:var(--fg);font-weight:600}
+  #msg{margin-top:8px;font-size:13px}
+  table{width:100%;border-collapse:collapse;font-size:12px}
+  td,th{padding:3px 6px;text-align:left;border-bottom:1px solid var(--line)}
+  a{color:var(--accent)}
+</style>
+</head>
+<body>
+<header>
+  <h1>车头相机 · 外参标定</h1>
+  <span>棋盘平放在地面 → 拍三组 → 用 solvePnP 反推 cam_z / 俯角（独立页面，不影响控制页）</span>
+</header>
+<main>
+  <section class="card">
+    <h2>实时画面（front_det 原始帧 1280×720，约 5 Hz；绿线＝地面距离参考）</h2>
+    <div class="view">
+      <img id="cam" alt="等画面…">
+      <canvas id="ov" width="1280" height="720"></canvas>
+    </div>
+    <div class="row">
+      <label class="hint">组名 <input id="tag" placeholder="g15 / g20 / g25" style="width:110px"></label>
+      <label class="hint">秒数 <input id="secs" type="number" value="20" min="4" max="60" step="1"></label>
+      <button class="primary" id="go">拍这一组</button>
+      <span id="msg"></span>
+    </div>
+    <div class="hint" style="margin-top:6px">
+      摆法：<b>长边横跨车头</b>、板面朝上、近边别低于画面底边（约车体前 0.9 m）。
+      建议 1.5 / 2.0 / 2.5 m 各一组；板子不用摆正，歪一点更好（但别让边角出画，绿线可以对着看）。
+    </div>
+  </section>
+
+  <section>
+    <div class="card">
+      <h2>相机与地面（用于画参考线；和 launch 参数保持一致）</h2>
+      <div class="kv">
+        <span>fx / fy</span><span><input id="fx" type="number" value="499.56" step="0.01">
+          <input id="fy" type="number" value="500.05" step="0.01"></span>
+        <span>cx / cy</span><span><input id="cx" type="number" value="633.97" step="0.01">
+          <input id="cy" type="number" value="358.17" step="0.01"></span>
+        <span>cam_x / cam_z</span><span><input id="camx" type="number" value="0.33" step="0.005">
+          <input id="camz" type="number" value="0.434" step="0.005"></span>
+        <span>俯角 °</span><span><input id="pitch" type="number" value="2.49" step="0.05"></span>
+      </div>
+      <div class="row"><button id="save">记住这些值</button><span class="hint">改了立即重画绿线</span></div>
+    </div>
+
+    <div class="card" style="margin-top:12px">
+      <h2>已拍的组</h2>
+      <table id="sets"><tr><th>组名</th><th>张数</th></tr></table>
+      <div class="hint" style="margin-top:6px">
+        拍完把组名告诉我，我在车端跑 <code>floor_extrinsic.py</code> 解出 cam_z / 俯角，并给标准差。
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:12px">
+      <h2>说明</h2>
+      <div class="hint">
+        · 绿线是<b>按上面这些参数</b>算出来的地面 1.0 / 1.5 / 2.0 / 2.5 / 3.0 m 等距线；参数不准时线会偏，这正好可以肉眼校验。<br>
+        · 抓图走的是 <code>/api/cam.jpg</code>（front_det 已经编好的 JPEG），所以<b>不用停识别</b>，也不会抢相机。<br>
+        · 标定原理：棋盘平放 → 板平面就是地面 → 平面法向给出相机高度和俯角；cam_x/cam_y/横摆角从平面里看不出来，需要另外量。
+      </div>
+    </div>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const apiBase = (location.protocol === "file:" || !location.hostname) ? "http://localhost:8090" : "";
+
+// ---- 参数（可保存到 localStorage）----
+const KEYS = ["fx", "fy", "cx", "cy", "camx", "camz", "pitch"];
+function loadParams() {
+  try {
+    const s = JSON.parse(localStorage.getItem("camCalibParams") || "{}");
+    KEYS.forEach(k => { if (s[k] !== undefined) $(k).value = s[k]; });
+  } catch (e) {}
+}
+function params() {
+  return { fx: +$("fx").value, fy: +$("fy").value, cx: +$("cx").value, cy: +$("cy").value,
+           camx: +$("camx").value, camz: +$("camz").value, pitch: +$("pitch").value };
+}
+$("save").onclick = () => {
+  const o = {}; KEYS.forEach(k => o[k] = $(k).value);
+  localStorage.setItem("camCalibParams", JSON.stringify(o)); drawOverlay();
+};
+KEYS.forEach(k => $(k).addEventListener("input", drawOverlay));
+
+// ---- 地面点 → 像素（和 front_det 的角点/俯角约定一致）----
+// 相机本体系 x 前 y 左 z 上；R_bl = Ry(pitch)（俯角向下为正）
+function projectGround(x, y, p) {
+  const c = Math.cos(p.pitch * Math.PI / 180), s = Math.sin(p.pitch * Math.PI / 180);
+  // base_link 点 P 减去相机位置 → 相机本体系（先绕 y 轴反旋）
+  const vx = x - p.camx, vy = y, vz = 0 - p.camz;
+  const bx = c * vx - s * vz, by = vy, bz = s * vx + c * vz;   // Ry(-pitch)
+  // 本体系(x前,y左,z上) → 光学系(x右,y下,z前)
+  const ox = -by, oy = -bz, oz = bx;
+  if (oz <= 1e-4) return null;
+  return [p.fx * ox / oz + p.cx, p.fy * oy / oz + p.cy];
+}
+
+function drawOverlay() {
+  const p = params();
+  const cv = $("ov"), ctx = cv.getContext("2d");
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  ctx.lineWidth = 2;
+  ctx.font = "16px system-ui";
+  // 等距线
+  [1.0, 1.5, 2.0, 2.5, 3.0].forEach(d => {
+    const pts = [];
+    for (let y = -2.0; y <= 2.0001; y += 0.1) {
+      const q = projectGround(d, y, p);
+      if (q) pts.push(q);
+    }
+    if (pts.length < 2) return;
+    ctx.strokeStyle = "rgba(34,197,94,.85)";
+    ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
+    pts.slice(1).forEach(q => ctx.lineTo(q[0], q[1]));
+    ctx.stroke();
+    const mid = pts[Math.floor(pts.length / 2)];
+    ctx.fillStyle = "rgba(34,197,94,.95)";
+    ctx.fillText(d.toFixed(1) + " m", mid[0] + 6, mid[1] - 4);
+  });
+  // 中轴线
+  const mid = [];
+  for (let x = 0.5; x <= 3.5; x += 0.1) {
+    const q = projectGround(x, 0, p);
+    if (q) mid.push(q);
+  }
+  if (mid.length > 1) {
+    ctx.strokeStyle = "rgba(63,125,251,.8)"; ctx.setLineDash([8, 8]);
+    ctx.beginPath(); ctx.moveTo(mid[0][0], mid[0][1]);
+    mid.slice(1).forEach(q => ctx.lineTo(q[0], q[1]));
+    ctx.stroke(); ctx.setLineDash([]);
+  }
+  // 地平线
+  const hz = p.cy - p.fy * Math.tan(p.pitch * Math.PI / 180);
+  if (hz > 0 && hz < cv.height) {
+    ctx.strokeStyle = "rgba(234,179,8,.8)"; ctx.setLineDash([14, 10]);
+    ctx.beginPath(); ctx.moveTo(0, hz); ctx.lineTo(cv.width, hz); ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = "rgba(234,179,8,.95)"; ctx.fillText("地平线", 10, hz - 8);
+  }
+}
+
+// ---- 预览：每 300 ms 换一张 ----
+$("cam").onload = () => { drawOverlay(); };
+let camTimer = null;
+function camTick() { $("cam").src = apiBase + "/api/cam.jpg?t=" + Date.now(); }
+
+// ---- 状态 / 抓图 ----
+async function poll() {
+  try {
+    const j = await (await fetch(apiBase + "/api/calib", { cache: "no-store" })).json();
+    const c = j.cam || {};
+    if (!c.has) {
+      $("msg").innerHTML = '<span style="color:var(--bad)">收不到车头相机画面</span>（front_det 在跑吗？）';
+    } else if (j.busy) {
+      $("msg").innerHTML = `<span style="color:var(--warn)">⏳ 正在拍 ${j.tag}：已 ${j.n} 张，剩 ${j.left} 秒</span>`;
+    } else {
+      $("msg").innerHTML = `<span style="color:var(--ok)">画面正常</span>（${c.age_s} 秒前，${c.size_kb} KB）`
+        + (j.msg ? "　" + j.msg : "");
+    }
+    $("go").disabled = !!j.busy || !c.has;
+    const rows = ["<tr><th>组名</th><th>张数</th></tr>"];
+    (j.sets || []).forEach(s => rows.push(`<tr><td>${s.tag}</td><td>${s.n}</td></tr>`));
+    $("sets").innerHTML = rows.join("");
+  } catch (e) {
+    $("msg").textContent = "连不上网页服务";
+  }
+}
+$("go").onclick = async () => {
+  const tag = ($("tag").value || "").trim();
+  const secs = +$("secs").value || 20;
+  if (!tag) { alert("先填个组名，比如 g15（表示 1.5 m）"); return; }
+  try {
+    const r = await fetch(apiBase + "/api/calib", { method: "POST",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tag, secs }) });
+    const j = await r.json();
+    if (!j.ok) alert(j.msg || "失败");
+  } catch (e) { alert("连不上网页服务"); }
+  poll();
+};
+
+loadParams();
+drawOverlay();
+camTick(); camTimer = setInterval(camTick, 300);
+poll(); setInterval(poll, 1000);
+</script>
+</body>
+</html>

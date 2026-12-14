@@ -1,0 +1,735 @@
+﻿<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FW-mid 网页客户端</title>
+<script>/* 10-30：选过简单版的浏览器，打开这里直接去简单版（地址带 ?full=1 = 硬看完整版） */try{if(localStorage.getItem("fwmid_ui")==="simple"&&!/[?&]full=1/.test(location.search))location.replace("simple.html")}catch(e){}</script>
+<!-- 2026-10-16：FW-mid 机器人网页客户端（ROS2，经 rosbridge 9090）。由 fwmid_web 包在 8090 端口提供。
+     功能：地图 + 车位置 + 规划路线 + 窄门预判标记；点地图下目标（发 /goal_pose_raw，经窄门预判）/ 设初始位置；
+     急停（连续 15 秒取消所有导航 + 窄门预判 + 发零速；10-17 改：车上旧版窄门 v1 被取消后会自己重试，只取消一次压不住）；
+     10-17 加：车上在跑的程序（rosapi 查节点）、窄门程序新旧版判断、hdl 定位话题 /hdl_localization/odom；
+     地图上画巡逻区（虚线框）和"只看不抓"模式看到的垃圾（橙点 + 名字）；
+     地图改由网页服务 /api/map 给（rosbridge 订 /map 在"页面先开、导航后开"时收不到）；激光 /scan 画成红点（对初始位置用）；捡垃圾开始/停止、状态、三类计数、事件；识别画面；窄门/捡垃圾日志。
+     10-30 加（只改网页，车上程序不动；逻辑在 zones.js）：多个操作区按顺序扫、每个区选起始角、暂停 / 继续（正在抓等抓完再停，继续从当前车道接着扫）。
+     10-30 加：顶上「换成简单版」（simple.html，大按钮，老人也会用）；选过简单版的浏览器打开这里会直接跳过去，?full=1 硬看完整版。 -->
+<style>
+:root{--bg:#f4f5f7;--panel:#fff;--fg:#1d2330;--muted:#6b7385;--line:#dde1e8;--accent:#2563eb;--ok:#16a34a;--warn:#d97706;--bad:#dc2626;--map:#e9ecf1}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:#11141a;--panel:#1a1f28;--fg:#e6e9ef;--muted:#9aa3b2;--line:#2b3240;--accent:#60a5fa;--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444;--map:#0d1015}}
+:root[data-theme="dark"]{--bg:#11141a;--panel:#1a1f28;--fg:#e6e9ef;--muted:#9aa3b2;--line:#2b3240;--accent:#60a5fa;--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444;--map:#0d1015}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+header{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 16px;background:var(--panel);border-bottom:1px solid var(--line)}
+header h1{font-size:16px;margin:0 8px 0 0}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--bad);display:inline-block}
+.dot.on{background:var(--ok)}
+input,button,select{font:inherit;color:var(--fg);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:5px 9px}
+button{cursor:pointer}button:hover{border-color:var(--accent)}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button.danger{background:var(--bad);border-color:var(--bad);color:#fff;font-weight:700}
+button.sel{outline:2px solid var(--accent)}
+.plgrid{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+.plcard{border:1px solid var(--line);border-radius:8px;padding:6px;width:190px;background:var(--panel);font-size:12px}
+.plcard.use{outline:2px solid var(--ok)}
+.plcard canvas{width:176px;height:120px;display:block;border-radius:4px;background:var(--bg)}
+.plcard .nm{font-weight:700;margin-top:4px;word-break:break-all}
+button.warnbtn{border-color:var(--warn);color:var(--warn);font-weight:600}
+button:disabled{opacity:.45;cursor:not-allowed}
+main{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:12px;padding:12px 16px}
+@media (max-width:900px){main{grid-template-columns:1fr}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:12px}
+.card h2{font-size:14px;margin:0 0 8px;color:var(--muted);font-weight:600}
+#mapwrap{position:relative;background:var(--map);border:1px solid var(--line);border-radius:10px;height:min(72vh,720px);overflow:hidden}
+#map{width:100%;height:100%;display:block;touch-action:none}
+#hint{position:absolute;left:10px;bottom:8px;font-size:12px;color:var(--muted);background:var(--panel);padding:3px 8px;border-radius:6px;opacity:.9}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:4px 0}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;font-size:13px}.kv span:nth-child(odd){color:var(--muted)}
+.counts{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;text-align:center}
+.counts div{border:1px solid var(--line);border-radius:8px;padding:6px 0}.counts b{display:block;font-size:20px}
+ul.log{list-style:none;margin:0;padding:0;max-height:180px;overflow:auto;font-size:12px}
+ul.log li{border-bottom:1px dashed var(--line);padding:2px 0;word-break:break-all}
+#cam{width:100%;border-radius:8px;background:#000;min-height:60px}
+.state{font-weight:700}
+/* 10-27 系统负载卡片 */
+.sysrow{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:13px}.sysrow b{font-variant-numeric:tabular-nums}
+.cores{display:grid;grid-template-columns:repeat(12,1fr);gap:3px;margin:6px 0;height:34px;align-items:end}
+.cores div{background:var(--accent);border-radius:2px 2px 0 0;min-height:2px}
+.cores div.hot{background:var(--bad)}.cores div.warm{background:var(--warn)}
+#sysplot{width:100%;height:70px;border:1px solid var(--line);border-radius:6px;background:var(--panel)}
+table.ptop{width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums}
+table.ptop td{padding:1px 4px;border-bottom:1px dashed var(--line)}table.ptop td.n{text-align:right}
+#sysalert{display:none;margin:4px 0;padding:4px 8px;border-radius:6px;background:var(--bad);color:#fff;font-size:12px;font-weight:600}
+.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+</style>
+</head>
+<body>
+<header>
+  <h1>FW-mid 网页客户端</h1>
+  <span class="dot" id="conndot"></span><span id="connlbl">未连接</span>
+  <input id="url" size="24" title="rosbridge 地址">
+  <button id="connect">连接</button>
+  <a href="summary.html" target="_blank" style="color:var(--accent);font-size:13px">测试总结</a>
+  <span style="flex:1"></span>
+  <button id="to_simple" title="换成大按钮的简单版（老人也会用）；下次打开 8090 也直接进简单版" onclick="try{localStorage.setItem('fwmid_ui','simple')}catch(e){};location.href='simple.html'">换成简单版</button>
+  <button class="danger" id="estop" title="连续 15 秒取消所有导航和窄门预判、停捡垃圾、发 2 秒零速">急停</button>
+</header>
+<div id="hold" style="display:none;padding:6px 16px;background:var(--warn);color:#fff;font-weight:600">
+  <span id="holdtxt"></span> <button id="holdoff" style="margin-left:8px">提前结束</button></div>
+<main>
+  <section>
+    <div id="mapwrap"><canvas id="map"></canvas><div id="hint">滚轮缩放 · 拖动平移 · 选好模式后在地图上按下并拖出方向</div></div>
+    <div class="row" style="margin-top:8px">
+      <button id="m_goal" class="sel">下目标（经窄门预判）</button>
+      <button id="m_init">设初始位置</button>
+      <button id="m_zone" title="在地图上按住左键拖出一个矩形＝捡垃圾操作区；勾了下面「追加」就加一个，不勾就替换成这一个">画操作区</button>
+      <button id="z_clear_view" title="清除地图上的区域边框、编辑点和路线显示；保留机器人任务及已保存的区域，可恢复显示">清除区域显示</button>
+      <button id="z_delete" title="删除当前操作区和关联点位，清除路线预览；重新画区后才能开始">删除操作区</button>
+      <button id="m_waypoint">点巡逻途经点</button>
+      <button id="cancel">取消导航</button>
+      <button id="center">车居中</button>
+      <span style="flex:1"></span>
+      <span style="color:var(--muted);font-size:12px">10-16 实车测试目标：</span>
+      <button id="g_out" title="(-9.26, 0.56) 朝西">去程（门后）</button>
+      <button id="g_back" title="(-2.66, -2.46) 朝西">回程</button>
+    </div>
+    <div class="row" style="margin-top:6px">
+      <span id="zonetxt" style="font-size:12px;color:var(--muted)">捡垃圾操作区：读取中…</span>
+    </div>
+    <div class="card" style="margin-top:8px"><h2>手动巡逻点 · 按点击顺序</h2>
+      <div class="row"><button id="pm_undo">撤销最后一点</button><button id="pm_clear">清空草稿</button><button id="pm_save">保存点位到机器人</button></div>
+      <p style="font-size:12px;color:var(--muted)">先画操作区，再点“点巡逻途经点”在区域内逐点点击。保存只更新计划；用“开始”执行。区内从当前位置出发，区外先导航入区。右键或 Shift 拖动平移。虚线表示点位顺序，实际行驶路线由导航避障规划。</p>
+      <div id="pm_status">等待读取机器人计划…</div><div id="pm_points" style="max-height:170px;overflow:auto"></div>
+    </div>
+    <div class="card" style="margin-top:8px"><h2>垃圾任务队列 <span style="font-size:12px;font-weight:400">· 机器人端保存，关闭网页继续执行</span></h2>
+      <div id="pm_queue_status"></div><div id="pm_queue" style="max-height:270px;overflow:auto"></div>
+      <p style="font-size:12px;color:var(--muted)">黄色待抓 · 蓝色处理中 · 橙色等待复查 · 绿色完成 · 红色失败 · 灰色过滤。到达后连续 3 次新识别未发现原目标，清除地图标记，队列保留记录。地图标记为经过深度定位的目标。</p>
+    </div>
+  </section>
+  <aside>
+    <div class="card"><h2>系统负载 <span id="sys_t" style="font-weight:400;font-size:12px;color:var(--muted)"></span></h2>
+      <div id="sysalert"></div>
+      <div class="sysrow">
+        <span>CPU <b id="sys_cpu">—</b></span><span>负载 <b id="sys_load">—</b></span><span>GPU <b id="sys_gpu">—</b></span>
+        <span>结温 <b id="sys_tj">—</b></span><span>供电 <b id="sys_pwr">—</b></span><span>内存 <b id="sys_mem">—</b></span>
+        <span title="map→base_link 多久没更新；> 0.5 s 导航和捡垃圾会当成定位丢了">定位延迟 <b id="sys_tf">—</b></span>
+      </div>
+      <div class="cores" id="sys_cores" title="12 个核各自的占用"></div>
+      <canvas id="sysplot" title="最近 2 分钟：蓝 = CPU 总占用（0~100%），红 = 定位延迟（0~1 s，虚线 = 0.5 s 警戒）"></canvas>
+      <table class="ptop" id="sys_top"></table>
+    </div>
+    <div class="card"><h2>一键控制</h2>
+      <div style="font-size:12px;color:var(--muted);margin-bottom:6px">顺序：开导航 → 等地图上出现车（定位好了）→ 开捡垃圾 → 下面"巡视捡垃圾"点 开始</div>
+      <div class="kv"><span>导航</span><span id="c_nav">—</span><span>捡垃圾程序</span><span id="c_trash">—</span></div>
+      <div class="row"><button id="b_nav_on">开导航</button><button id="b_nav_off">关导航</button></div>
+      <div class="row"><button id="b_look">开捡垃圾：只看不抓</button><button id="b_grasp" class="warnbtn">开捡垃圾：真抓（会动机械臂）</button><button id="b_trash_off">关捡垃圾</button></div>
+      <div id="c_job" style="font-size:12px;color:var(--muted);white-space:pre-wrap;margin-top:4px"></div>
+    </div>
+    <div class="card"><h2>录制（除雷达全录 + 机械臂相机 3 Hz）</h2>
+      <div class="row">
+        <input id="rec_note" placeholder="备注（可空，如 抓取失败01）" style="width:150px" title="只用于会话目录名：中文/字母/数字/下划线，最多 24 字">
+        <button class="primary" id="rec_start">开始录制</button>
+        <button class="danger" id="rec_stop">停止录制</button>
+      </div>
+      <div id="rec_msg" style="font-size:12px;color:var(--muted);margin-top:6px;white-space:pre-wrap">读取中…</div>
+      <div id="rec_last" style="font-size:12px;color:var(--muted);margin-top:2px"></div>
+    </div>
+    <div class="card"><h2>车上在跑的程序（每 5 秒查一次）</h2>
+      <div class="kv" id="nodes"><span>—</span><span>连上后显示</span></div>
+      <div id="doorver" style="font-size:12px;margin-top:4px;color:var(--muted)"></div>
+    </div>
+    <div class="card"><h2>导航</h2>
+      <div class="kv"><span>车位置</span><span id="pose">—</span><span>速度</span><span id="speed">—</span>
+        <span>导航</span><span id="navst">—</span><span>窄门</span><span id="door">—</span>
+        <span>定位可信度</span><span id="locq">—</span></div>
+      <div class="row"><button id="b_reloc" title="用当前这一帧激光在整张地图上找车在哪（车要停着）">自动定位</button>
+        <span id="reloc_msg" style="font-size:12px;color:var(--muted)"></span></div>
+    </div>
+    <div class="card"><h2>巡视捡垃圾</h2>
+      <div class="row"><button class="primary" id="t_start" title="按保存到机器人的巡逻路径点走（11-06 起只有这一种巡逻方式，不再自动生成路线）">开始</button>
+        <button id="t_pause" title="手上这个垃圾处理完就停；路径点进度和垃圾队列保留">暂停</button>
+        <button id="t_resume" title="从没走完的巡逻点接着走">继续</button>
+        <button id="t_stop" title="停下；路径点和垃圾队列保留">停止</button>
+        <button id="t_observe" disabled title="车停稳后，让机械臂回到原来的观测位置">回到观测位置</button>
+        <span class="state" id="t_state">—</span></div>
+      <div id="z_sess" style="font-size:12px;margin:2px 0;color:var(--muted)"></div>
+      <div id="t_detail" style="font-size:13px;margin:4px 0 8px">—</div>
+      <div class="counts"><div>可回收<b id="c_r">0</b></div><div>其他垃圾<b id="c_n">0</b></div><div>有害垃圾<b id="c_h">0</b></div></div>
+      <div class="kv" style="margin-top:6px"><span>失败</span><span id="t_fail">0</span><span>夹爪</span><span id="t_hold">—</span><span>用时</span><span id="t_el">—</span>
+        <span>机械臂</span><span id="t_arm">—</span>
+        <span>模式</span><span id="t_mode">—</span>
+        <span title="从车停下到夹住物体、车可以继续走（投放在车走时后台做）；目标 ≤ 8 s">停车→抓起</span><span id="t_pick">—</span></div>
+      <ul class="log" id="t_events" style="margin-top:6px"></ul>
+    </div>
+    <div class="card"><h2>识别画面</h2>
+      <div class="row"><select id="camsel" title="不看 = 网页不再收相机图，车上少烧 CPU"><option value="">不看（省 CPU）</option>
+        <option value="/wrist_det/debug_image/compressed">腕部相机 D435（巡逻识别）</option>
+        <option value="/front_det/debug_image/compressed">车头相机（旧模式 sweep:=front）</option></select></div>
+      <img id="cam" alt="（不看画面）">
+    </div>
+    <div class="card"><h2>窄门 / 捡垃圾日志</h2><ul class="log" id="rosout"></ul></div>
+  </aside>
+</main>
+<script src="roslib.min.js"></script>
+<script src="zones.js"></script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const defUrl = (location.protocol === "file:" || !location.hostname) ? "ws://localhost:9090" : `ws://${location.hostname}:9090`;
+$("url").value = (() => { try { return localStorage.getItem("fwmid_ws") || defUrl; } catch (e) { return defUrl; } })();
+let ros = null, T = {};
+const S = { map: null, mapImg: null, pose: null, plan: [], marks: [], trash: null, view: { s: 40, cx: -4, cy: -1 }, mode: "goal" };
+let ZL = [];   // 操作区（0 或 1 个）[{zone}]；11-06 起删了多区顺序扫 / 圈数 / 自动生成路线，巡逻只按路径点走
+const patrolActive = () => !!S.trash?.mission?.running;
+
+function topic(name, type, opts) { return new ROSLIB.Topic(Object.assign({ ros, name, messageType: type }, opts || {})); }
+function connect() {
+  if (ros) { try { ros.close(); } catch (e) {} }
+  const url = $("url").value.trim();
+  try { localStorage.setItem("fwmid_ws", url); } catch (e) {}
+  ros = new ROSLIB.Ros({ url });
+  ros.on("connection", () => { $("conndot").classList.add("on"); $("connlbl").textContent = "已连接"; subscribe(); });
+  ros.on("close", () => { $("conndot").classList.remove("on"); $("connlbl").textContent = "未连接"; });
+  ros.on("error", () => { $("connlbl").textContent = "连接失败"; });
+}
+function subscribe() {
+  T.goal = topic("/goal_pose_raw", "geometry_msgs/msg/PoseStamped");
+  T.init = topic("/initialpose", "geometry_msgs/msg/PoseWithCovarianceStamped");
+  T.cmd = topic("/cmd_vel", "geometry_msgs/msg/Twist");
+  T.trashCmd = topic("/trash/command", "std_msgs/msg/String");
+  T.mission = topic("/trash/mission", "std_msgs/msg/String");
+  T.doorCancel = topic("/door_prealign/cancel", "std_msgs/msg/Empty");
+  // 10-27 降负载：车 → 页面的数据不再经 rosbridge 推（原来 /rosout 全量、/scan、两路位姿 10 Hz、相机 base64 5 Hz，rosbridge 自己占 0.2~0.4 核），
+  // 改成页面可见时每 0.5 s 拉一次网页服务 /api/live（服务那边按需订、只存最新）；rosbridge 只剩页面 → 车的指令（点的时候才发）
+}
+const NAVST = { 1: "已接收", 2: "执行中", 3: "取消中", 4: "成功", 5: "已取消", 6: "失败" };
+let liveSeq = 0, planVer = "", covVer = "", liveBusy = false;
+async function pollLive() {
+  if (document.hidden || liveBusy) return;
+  liveBusy = true;
+  try {
+    const j = await (await fetch(`${apiBase}/api/live?scan=1&since=${liveSeq}&plan_v=${planVer}&cov_v=${covVer}`, { cache: "no-store" })).json();
+    if ((j.rosout_seq || 0) < liveSeq) { liveSeq = 0; planVer = covVer = ""; }   // 网页服务重启过：序号 / 版本从头算
+    if (j.pose) { S.pose = { x: j.pose[0], y: j.pose[1], yaw: j.pose[2] };
+      $("pose").textContent = `(${S.pose.x.toFixed(2)}, ${S.pose.y.toFixed(2)}, ${(S.pose.yaw * 57.3).toFixed(0)}°)`; }
+    if (j.speed) $("speed").textContent = `${j.speed[0].toFixed(2)} m/s，${(j.speed[1] * 57.3).toFixed(0)}°/s`;
+    if (j.scan) S.scan = j.scan;
+    if (j.plan) { S.plan = j.plan; planVer = j.plan_ver; }
+    S.marks = j.door || [];
+    const nv = j.nav || {}, last = nv["/navigate_through_poses"] !== undefined && nv["/navigate_to_pose"] === undefined ? "/navigate_through_poses" : "/navigate_to_pose";
+    if (nv[last] !== undefined) $("navst").textContent = `${last.includes("through") ? "多点" : "单目标"}：${NAVST[nv[last]] || nv[last]}`;
+    if (j.trash) { try { S.trash = JSON.parse(j.trash);
+      syncClearedZone();
+      trashUi(); window.PatrolMission?.update(); } catch (e) { } }
+    if (j.arm) { try { const a = JSON.parse(j.arm), l = a.last; S.arm = a;
+      $("t_arm").textContent = (a.enabled ? "已授权" : "未授权（不会动）") + "，" + (a.busy ? "抓取中：" + a.phase : "待命")
+        + (l ? `；上次 ${l.outcome}${l.label ? " " + l.label : ""}（${l.seconds} s）` : ""); } catch (e) { } }
+    (j.rosout || []).forEach(([seq, name, level, msg]) => {
+      if (name.includes("door_prealign")) $("door").textContent = msg.slice(0, 60);
+      const li = document.createElement("li"); li.textContent = `${name.replace("_node", "")}：${msg}`; li.style.color = level >= 30 ? "var(--warn)" : "";
+      const ul = $("rosout"); ul.prepend(li); while (ul.children.length > 60) ul.lastChild.remove(); });
+    liveSeq = j.rosout_seq || liveSeq;
+    const nd = j.nodes || {}; S.doorNew = !!nd.door_new;
+    $("nodes").innerHTML = (nd.parts || []).map(([k, on]) => `<span>${k}</span><span style="color:var(${on ? "--ok" : "--muted"})">${on ? "● 在跑" : "○ 没开"}</span>`).join("");
+    if (nd.trash === false) $("t_state").textContent = "没开";
+    $("doorver").textContent = nd.door_new == null ? "" : nd.door_new ? "窄门程序：新版（认网页的取消信号）"
+      : "窄门程序：旧版 v1——导航被取消后它会自己重试，所以急停 / 取消会连续取消 15 秒把它压住";
+    observeLiveAt = Date.now(); observeUi(); draw();
+  } catch (e) { /* 网页服务连不上：下次再试 */ }
+  liveBusy = false;
+}
+setInterval(pollLive, 500);
+// 2026-10-21：加"不看（省 CPU）"。10-27：不再经 rosbridge 收 base64，改成定时拉网页服务的 JPEG（/api/cam.jpg?topic=...，
+// 服务那边 8 s 没人拉就退订、发布方随之停编码）。选择记在 localStorage，刷新后保持。
+function camRestore() {
+  try {
+    const v = localStorage.getItem("fwmid_cam");
+    const sel = $("camsel");
+    if (v !== null && [...sel.options].some(o => o.value === v)) sel.value = v;
+  } catch (e) { /* 隐私模式下没有 localStorage，用默认值 */ }
+}
+let camBusy = false;
+function camTick() {
+  const v = $("camsel").value;
+  if (!v || document.hidden || camBusy) return;
+  camBusy = true; const img = new Image();
+  img.onload = () => { $("cam").src = img.src; camBusy = false; };
+  img.onerror = () => { camBusy = false; };
+  img.src = `${apiBase}/api/cam.jpg?topic=${encodeURIComponent(v)}&_=${Date.now()}`;
+}
+function camSub() {
+  const v = $("camsel").value;
+  try { localStorage.setItem("fwmid_cam", v); } catch (e) { /* 忽略 */ }
+  if (!v) { $("cam").removeAttribute("src"); $("cam").alt = "（不看画面，省 CPU）"; log("识别画面：已关闭（省 CPU）"); }
+}
+setInterval(camTick, 250);
+$("camsel").onchange = () => camSub();
+const yaw = q => Math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z));
+function stamp() { const t = Date.now() / 1000; return { sec: Math.floor(t), nanosec: Math.floor((t % 1) * 1e9) }; }
+function poseMsg(x, y, a) { return { header: { frame_id: "map", stamp: { sec: 0, nanosec: 0 } }, pose: { position: { x, y, z: 0 }, orientation: { x: 0, y: 0, z: Math.sin(a / 2), w: Math.cos(a / 2) } } }; }
+
+// ---------- 地图 ----------
+const cv = $("map"), ctx = cv.getContext("2d");
+function onMap(m) {
+  S.map = m.info; const w = m.info.width, h = m.info.height, img = new ImageData(w, h), d = m.data;
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+    const v = d[j * w + i], k = ((h - 1 - j) * w + i) * 4, c = v < 0 ? 170 : v >= 65 ? 30 : 245;
+    img.data[k] = img.data[k + 1] = img.data[k + 2] = c; img.data[k + 3] = v < 0 ? 60 : 255;
+  }
+  const off = document.createElement("canvas"); off.width = w; off.height = h; off.getContext("2d").putImageData(img, 0, 0); S.mapImg = off; draw();
+}
+function w2s(x, y) { const r = cv.getBoundingClientRect(); return [r.width / 2 + (x - S.view.cx) * S.view.s, r.height / 2 - (y - S.view.cy) * S.view.s]; }
+function s2w(px, py) { const r = cv.getBoundingClientRect(); return [S.view.cx + (px - r.width / 2) / S.view.s, S.view.cy - (py - r.height / 2) / S.view.s]; }
+function css(v) { return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
+function draw() {
+  const r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  if (cv.width !== Math.round(r.width * dpr)) { cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr); }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, r.width, r.height);
+  if (S.mapImg) {
+    const [x0, y1] = w2s(S.map.origin.position.x, S.map.origin.position.y + S.map.height * S.map.resolution);
+    ctx.imageSmoothingEnabled = false; ctx.drawImage(S.mapImg, x0, y1, S.map.width * S.map.resolution * S.view.s, S.map.height * S.map.resolution * S.view.s);
+  }
+  if (S.scan && S.pose) {   // 激光点：laser_level → base_link（S.laser）→ map（车位置）
+    const L = S.laser || [0.28, 0, 0], cl = Math.cos(L[2]), sl = Math.sin(L[2]), c = Math.cos(S.pose.yaw), s = Math.sin(S.pose.yaw);
+    ctx.fillStyle = css("--bad");
+    S.scan.forEach(p => { const bx = L[0] + cl * p[0] - sl * p[1], by = L[1] + sl * p[0] + cl * p[1];
+      const [a, b] = w2s(S.pose.x + c * bx - s * by, S.pose.y + s * bx + c * by); ctx.fillRect(a - 1.5, b - 1.5, 3, 3); });
+  }
+  if (!window.regionOverlaysHidden && S.plan.length > 1) { ctx.strokeStyle = css("--accent"); ctx.lineWidth = 2; ctx.beginPath(); S.plan.forEach((p, i) => { const [a, b] = w2s(p[0], p[1]); i ? ctx.lineTo(a, b) : ctx.moveTo(a, b); }); ctx.stroke(); }
+  S.marks.forEach(k => { const [a, b] = w2s(k.x, k.y);
+    if (k.type === 9) { ctx.fillStyle = css("--warn"); ctx.font = "bold 12px sans-serif"; ctx.fillText(k.text || "", a + 4, b - 4); }
+    else { arrow(a, b, k.yaw, 14, css("--warn")); } });
+  if (!window.regionOverlaysHidden && S.zoneSaved) {   // 网页画的捡垃圾操作区（[x0, x1, y0, y1]；10-31 多边形按顶点画）：绿虚线框 + 淡绿底
+    const z = S.zoneSaved, [a0, b0] = w2s(z[0], z[3]), [a1, b1] = w2s(z[1], z[2]);
+    ctx.fillStyle = "rgba(34,197,94,.08)"; ctx.strokeStyle = css("--ok"); ctx.lineWidth = 2.5; ctx.setLineDash([9, 5]);
+    if (S.zoneSavedPoly) { polyPath(S.zoneSavedPoly); ctx.fill(); ctx.stroke(); }
+    else { ctx.fillRect(a0, b0, a1 - a0, b1 - b0); ctx.strokeRect(a0, b0, a1 - a0, b1 - b0); }
+    ctx.setLineDash([]);
+    ctx.fillStyle = css("--ok"); ctx.font = "bold 12px sans-serif"; ctx.fillText("已下发给车", a0 + 5, b0 - 5);
+  }
+  if (!window.regionOverlaysHidden) { drawZoneList(); drawZoneHandles(); }
+  window.PatrolMission?.draw();
+  if (zrect) {         // 正在拖的矩形（还没松手）
+    const x0 = Math.min(zrect.x0, zrect.x1), x1 = Math.max(zrect.x0, zrect.x1), y0 = Math.min(zrect.y0, zrect.y1), y1 = Math.max(zrect.y0, zrect.y1);
+    const [a0, b0] = w2s(x0, y1), [a1, b1] = w2s(x1, y0);
+    ctx.fillStyle = "rgba(34,197,94,.18)"; ctx.fillRect(a0, b0, a1 - a0, b1 - b0);
+    ctx.strokeStyle = css("--ok"); ctx.lineWidth = 2; ctx.strokeRect(a0, b0, a1 - a0, b1 - b0);
+    ctx.fillStyle = css("--ok"); ctx.font = "bold 12px sans-serif";
+    ctx.fillText(`${(x1 - x0).toFixed(2)} × ${(y1 - y0).toFixed(2)} m`, a0 + 5, b0 - 5);
+  }
+  if (S.trash) {
+    if (!window.regionOverlaysHidden && S.trash.zone) { const z = S.trash.zone, [a0, b0] = w2s(z[0], z[3]), [a1, b1] = w2s(z[1], z[2]);   // 巡逻区 [x0, x1, y0, y1]（多边形区按顶点）
+      ctx.setLineDash([6, 4]); ctx.strokeStyle = css("--muted"); ctx.lineWidth = 1.5;
+      if (S.trash.zone_poly) { polyPath(S.trash.zone_poly); ctx.stroke(); } else ctx.strokeRect(a0, b0, a1 - a0, b1 - b0);
+      ctx.setLineDash([]); }
+    (S.trash.seen || []).forEach(t => dotAt(t.x, t.y, css("--warn"), "● " + t.label));
+    (S.trash.picked || []).forEach(t => dotAt(t.x, t.y, css("--ok"), "✓"));
+    (S.trash.failed || []).forEach(t => dotAt(t.x, t.y, css("--bad"), "✗"));
+    if (S.trash.target) dotAt(S.trash.target.x, S.trash.target.y, css("--warn"), S.trash.target.label);
+  }
+  if (S.pose) { // 车身框 0.75 × 0.52（10-27 导航用的框 0.73 × 0.50，含 1 cm 余量）
+    const c = Math.cos(S.pose.yaw), s = Math.sin(S.pose.yaw), pts = [[0.375, 0.26], [0.375, -0.26], [-0.375, -0.26], [-0.375, 0.26]];
+    ctx.fillStyle = "rgba(37,99,235,.25)"; ctx.strokeStyle = css("--accent"); ctx.lineWidth = 2; ctx.beginPath();
+    pts.forEach((p, i) => { const [a, b] = w2s(S.pose.x + c * p[0] - s * p[1], S.pose.y + s * p[0] + c * p[1]); i ? ctx.lineTo(a, b) : ctx.moveTo(a, b); });
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    const [a, b] = w2s(S.pose.x, S.pose.y); arrow(a, b, S.pose.yaw, 0.45 * S.view.s, css("--accent"));
+  }
+  if (drag) { const [a, b] = w2s(drag.x, drag.y); arrow(a, b, drag.a, 40, S.mode === "goal" ? css("--ok") : css("--warn")); }
+}
+function arrow(x, y, a, len, col) { ctx.strokeStyle = ctx.fillStyle = col; ctx.lineWidth = 2; const ex = x + len * Math.cos(a), ey = y - len * Math.sin(a);
+  ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(ex, ey); ctx.stroke(); ctx.beginPath();
+  ctx.moveTo(ex, ey); ctx.lineTo(ex - 8 * Math.cos(a - 0.4), ey + 8 * Math.sin(a - 0.4)); ctx.lineTo(ex - 8 * Math.cos(a + 0.4), ey + 8 * Math.sin(a + 0.4)); ctx.fill(); }
+function dotAt(x, y, col, lbl) { const [a, b] = w2s(x, y); ctx.fillStyle = col; ctx.beginPath(); ctx.arc(a, b, 5, 0, 7); ctx.fill(); ctx.font = "11px sans-serif"; ctx.fillText(lbl || "", a + 7, b + 4); }
+
+let drag = null, pan = null, zrect = null, zedit = null;
+// 10-31 用户："操作区域几何，可以随意拖动角，或者加入"——画操作区模式下：拖紫色方块 = 挪角；拖边中间的小圆 = 在那儿加一个点；
+//   双击方块 = 删掉这个点（至少留 3 个）。改过的区变成多边形（zones.js），下发时带上顶点（网页服务 /api/zone 的 poly）
+function polyPath(P) { ctx.beginPath(); P.forEach((p, k) => { const [a, b] = w2s(p[0], p[1]); k ? ctx.lineTo(a, b) : ctx.moveTo(a, b); }); ctx.closePath(); }
+function zonePts(i) { return zedit && zedit.i === i ? zedit.P : FWZones.zonePoints(ZL[i].zone); }
+function zoneHit(px, py) {   // 点到了哪个区的哪个顶点 / 哪条边的中点：{i, k, mid}；没点到 null
+  if (window.regionOverlaysHidden) return null;
+  for (let i = ZL.length - 1; i >= 0; i--) {
+    const P = FWZones.zonePoints(ZL[i].zone);
+    for (let k = 0; k < P.length; k++) { const [a, b] = w2s(P[k][0], P[k][1]); if (Math.hypot(a - px, b - py) <= 9) return { i, k, mid: false }; }
+    for (let k = 0; k < P.length; k++) { const q = P[(k + 1) % P.length], [a, b] = w2s((P[k][0] + q[0]) / 2, (P[k][1] + q[1]) / 2);
+                                         if (Math.hypot(a - px, b - py) <= 8) return { i, k, mid: true }; }
+  }
+  return null;
+}
+function setZonePoly(i, P, what) {
+  const z = P.map(p => [+p[0].toFixed(3), +p[1].toFixed(3)]), bad = FWZones.rectProblem(z);
+  if (bad) { alert("这样改不行：" + bad); draw(); return; }
+  ZL[i].zone = z; saveZL(); log(`操作区${what}：${FWZones.fmtRect(z)}`);
+  if (i === 0) syncFirst();
+  draw();
+}
+function drawZoneHandles() {   // 画操作区模式：每个区的角画方块、边中点画带 + 的小圆
+  if (S.mode !== "zone" || zrect || patrolActive()) return;
+  ZL.forEach((q, i) => {
+    const P = zonePts(i);
+    P.forEach((p, k) => { const q2 = P[(k + 1) % P.length], [a, b] = w2s((p[0] + q2[0]) / 2, (p[1] + q2[1]) / 2);
+      ctx.fillStyle = "#fff"; ctx.strokeStyle = "#8b5cf6"; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(a, b, 6, 0, 7); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(a - 3.5, b); ctx.lineTo(a + 3.5, b); ctx.moveTo(a, b - 3.5); ctx.lineTo(a, b + 3.5); ctx.stroke(); });
+    P.forEach(p => { const [a, b] = w2s(p[0], p[1]); ctx.fillStyle = "#8b5cf6"; ctx.fillRect(a - 5, b - 5, 10, 10); ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5; ctx.strokeRect(a - 5, b - 5, 10, 10); });
+  });
+}
+cv.addEventListener("pointerdown", e => {
+  if (S.mode === "waypoint" && e.button !== 2 && !e.shiftKey) {
+    const [x,y] = s2w(e.offsetX,e.offsetY); window.PatrolMission?.addPoint(x,y); return;
+  }
+  if (S.mode === "zone" && e.button !== 2 && !e.shiftKey && !patrolActive()) {   // 拖角 / 加点（巡逻中不改）
+    const h = zoneHit(e.offsetX, e.offsetY);
+    if (h) {
+      const P = FWZones.zonePoints(ZL[h.i].zone).map(p => p.slice());
+      if (h.mid) { const q = P[(h.k + 1) % P.length]; P.splice(h.k + 1, 0, [(P[h.k][0] + q[0]) / 2, (P[h.k][1] + q[1]) / 2]); }
+      zedit = { i: h.i, k: h.mid ? h.k + 1 : h.k, P, px: e.offsetX, py: e.offsetY, added: h.mid };
+      cv.setPointerCapture(e.pointerId); draw(); return;
+    }
+  }
+  if (S.mode === "zone" && e.button !== 2 && !e.shiftKey) {           // 画操作区：按左键拖矩形
+    const [x, y] = s2w(e.offsetX, e.offsetY); zrect = { x0: x, y0: y, x1: x, y1: y, px: e.offsetX, py: e.offsetY };
+    cv.setPointerCapture(e.pointerId); draw(); return;
+  }
+  const [x, y] = s2w(e.offsetX, e.offsetY);
+  if (e.button === 2 || e.shiftKey) { pan = { px: e.offsetX, py: e.offsetY, cx: S.view.cx, cy: S.view.cy }; } else { drag = { x, y, a: 0, px: e.offsetX, py: e.offsetY }; }
+  cv.setPointerCapture(e.pointerId); });
+cv.addEventListener("pointermove", e => {
+  if (zedit) { zedit.P[zedit.k] = s2w(e.offsetX, e.offsetY); draw(); return; }
+  if (zrect) { const [x, y] = s2w(e.offsetX, e.offsetY); zrect.x1 = x; zrect.y1 = y; draw(); return; }
+  if (pan) { S.view.cx = pan.cx - (e.offsetX - pan.px) / S.view.s; S.view.cy = pan.cy + (e.offsetY - pan.py) / S.view.s; draw(); }
+  else if (drag) { if (Math.hypot(e.offsetX - drag.px, e.offsetY - drag.py) > 6) drag.a = Math.atan2(-(e.offsetY - drag.py), e.offsetX - drag.px); else drag.a = drag.a; draw(); } });
+cv.addEventListener("pointerup", e => {
+  if (zedit) {                                                        // 松手＝保存改过的形状（点一下没拖：不改）
+    const z = zedit; zedit = null;
+    if (!z.added && Math.hypot(e.offsetX - z.px, e.offsetY - z.py) < 4) { draw(); return; }
+    setZonePoly(z.i, z.P, z.added ? "加了一个点" : "挪了一个角"); return;
+  }
+  if (zrect) {                                                        // 松手＝保存这个操作区
+    const r = zrect; zrect = null;
+    if (Math.hypot(e.offsetX - r.px, e.offsetY - r.py) < 6) { draw(); return; }
+    addZone(r); draw(); return;
+  }
+  if (pan) { pan = null; return; }
+  if (!drag) return; const d = drag; drag = null;
+  if (Math.hypot(e.offsetX - d.px, e.offsetY - d.py) < 6) { // 没拖：当成平移的点击，不下目标
+    draw(); return; }
+  if (!ros) return;
+  if (S.mode === "goal") { sendGoal(d.x, d.y, d.a, `下目标 (${d.x.toFixed(2)}, ${d.y.toFixed(2)}, ${(d.a * 57.3).toFixed(0)}°)`); }
+  else { const m = poseMsg(d.x, d.y, d.a); m.pose = { pose: m.pose, covariance: [0.25,0,0,0,0,0, 0,0.25,0,0,0,0, 0,0,0,0,0,0, 0,0,0,0,0,0, 0,0,0,0,0,0, 0,0,0,0,0,0.0685] };
+    T.init.publish(m); log(`设初始位置 (${d.x.toFixed(2)}, ${d.y.toFixed(2)}, ${(d.a * 57.3).toFixed(0)}°)`); }
+  draw(); });
+cv.addEventListener("contextmenu", e => e.preventDefault());
+cv.addEventListener("dblclick", e => {                                // 画操作区模式：双击角上的方块 = 删掉这个点
+  if (S.mode !== "zone" || patrolActive()) return;
+  const h = zoneHit(e.offsetX, e.offsetY);
+  if (!h || h.mid) return;
+  const P = FWZones.zonePoints(ZL[h.i].zone).map(p => p.slice());
+  if (P.length <= 3) { alert("至少要留 3 个点"); return; }
+  P.splice(h.k, 1); setZonePoly(h.i, P, "删了一个点");
+});
+cv.addEventListener("wheel", e => { e.preventDefault(); const [x, y] = s2w(e.offsetX, e.offsetY); S.view.s *= e.deltaY < 0 ? 1.15 : 1 / 1.15;
+  S.view.s = Math.max(5, Math.min(300, S.view.s)); const [x2, y2] = s2w(e.offsetX, e.offsetY); S.view.cx += x - x2; S.view.cy += y - y2; draw(); }, { passive: false });
+window.addEventListener("resize", draw);
+
+// ---------- 按钮 ----------
+function setMode(m) {
+  S.mode = m; ["goal", "init", "zone", "waypoint"].forEach(k => $("m_" + k).classList.toggle("sel", m === k));
+  $("hint").textContent = m === "waypoint" ? "在已保存的操作区内逐点点击；编号就是执行顺序。右键 / Shift 拖动平移。" : m === "zone"
+    ? "画操作区：按住左键拖出一个矩形，松手即保存并下发；拖紫色方块＝挪角，拖边中间带 + 的小圆＝加一个点，双击方块＝删点（右键 / Shift 拖动仍是平移）"
+    : "滚轮缩放 · 拖动平移 · 选好模式后在地图上按下并拖出方向";
+}
+$("m_zone").onclick = () => setMode("zone");
+$("m_waypoint").onclick = () => setMode("waypoint");
+$("m_goal").onclick = () => setMode("goal"); $("m_init").onclick = () => setMode("init");
+$("center").onclick = () => { if (S.pose) { S.view.cx = S.pose.x; S.view.cy = S.pose.y; draw(); } };
+$("connect").onclick = connect;
+function cancelOnce() {
+  if (!ros) return;
+  T.doorCancel.publish({});
+  const zero = { goal_info: { goal_id: { uuid: new Array(16).fill(0) }, stamp: { sec: 0, nanosec: 0 } } };  // 全零 = 取消该动作的所有目标
+  const acts = ["/navigate_to_pose", "/navigate_through_poses", "/spin", "/backup", "/drive_on_heading"].concat(S.doorNew ? ["/axis_drive", "/lateral_shift"] : []);
+  acts.forEach(a => new ROSLIB.Service({ ros, name: a + "/_action/cancel_goal", serviceType: "action_msgs/srv/CancelGoal" }).callService(zero, () => {}, () => {}));
+}
+// 旧版窄门程序（v1）被取消后会自己"再试一次 → 改普通导航"，中间还有后退 / 原地转，整条链十来秒。
+// 所以取消要连续发 15 秒（每 0.3 s 一次），它每发一个新目标都在起步前被取消掉。期间网页下新目标会自动结束压制。
+const HOLD_S = 15;
+function holdCancel(why) {
+  if (!ros) return;
+  stopHold(); const t0 = Date.now(); cancelOnce();
+  S.hold = setInterval(() => { const left = HOLD_S - (Date.now() - t0) / 1000;
+    if (left <= 0) { stopHold(); log(`${why}：连续取消 ${HOLD_S} 秒已结束`); return; }
+    cancelOnce(); $("holdtxt").textContent = `${why}：正在连续取消所有导航，还剩 ${left.toFixed(0)} 秒（期间 rviz 下的目标也会被取消）`; }, 300);
+  $("hold").style.display = ""; $("holdtxt").textContent = `${why}：正在连续取消所有导航`;
+}
+function stopHold() { if (S.hold) { clearInterval(S.hold); S.hold = null; } $("hold").style.display = "none"; }
+$("holdoff").onclick = () => { stopHold(); log("提前结束连续取消"); };
+$("cancel").onclick = () => { if (!ros) return; holdCancel("取消导航"); log("取消导航"); };
+$("estop").onclick = () => { if (!ros) return; holdCancel("急停"); T.trashCmd.publish({ data: "stop" });
+  let k = 0; const iv = setInterval(() => { T.cmd.publish({ linear: { x: 0, y: 0, z: 0 }, angular: { x: 0, y: 0, z: 0 } }); if (++k > 20) clearInterval(iv); }, 100);
+  log("急停：连续 15 秒取消所有导航和窄门预判、停捡垃圾（正在抓的话机械臂缓停）、连发 2 s 零速"); };
+function sendGoal(x, y, a, what) { if (!ros) return; stopHold(); T.goal.publish(poseMsg(x, y, a)); log(what); }
+$("g_out").onclick = () => sendGoal(-9.263, 0.558, -3.1332, "下目标：去程（门后）");
+$("g_back").onclick = () => sendGoal(-2.656, -2.455, 3.1108, "下目标：回程");
+// 11-06（59 车）用户："会生成的路线的部分删掉"、"现在运行的点巡逻途径点为主"：开始 / 暂停 / 继续 / 停止只按保存的巡逻路径点，
+// 不再有多区顺序扫、圈数、自动覆盖路线
+$("t_start").onclick = () => {
+  if (S.trash?.manual_observe?.busy || Date.now() < observePendingUntil) return;
+  if (!ros) return;
+  if (window.PatrolMission && !window.PatrolMission.canStart()) return;
+  if (!S.trash?.mission?.enabled) { alert("还没有保存巡逻路径点：先「画操作区」，再点「点巡逻途经点」在区内逐点点击，点「保存点位到机器人」，然后再开始"); return; }
+  stopHold(); T.trashCmd.publish({ data: "start" }); };
+$("t_pause").onclick = () => { if (!ros) return; if (S.trash?.mission?.enabled) T.trashCmd.publish({ data: "pause" }); else log("暂停：没有在按路径点巡逻"); };
+$("t_resume").onclick = () => { if (!ros || S.trash?.manual_observe?.busy || Date.now() < observePendingUntil) return; stopHold();
+  if (S.trash?.mission?.enabled) T.trashCmd.publish({ data: "resume" }); else log("继续：没有保存的巡逻路径点"); };
+$("t_stop").onclick = () => { if (!ros) return; T.trashCmd.publish({ data: "stop" }); };
+let observeLiveAt = 0, observePendingUntil = 0, observeSeq = 0;
+function observeUi() {
+  const t = S.trash || {}, a = S.arm || {}, o = t.manual_observe || {};
+  if ((o.seq || 0) !== observeSeq) { observePendingUntil = 0; observeSeq = o.seq || 0; }
+  const pending = Date.now() < observePendingUntil;
+  const busy = !!o.busy || pending;
+  $("t_observe").disabled = busy || !ros?.isConnected || Date.now() - observeLiveAt > 3000 ||
+    !["IDLE", "STOPPED", "DONE", "FAILED", "PAUSED"].includes(t.state) || !a.enabled || a.busy || !!t.holding;
+  $("t_observe").textContent = o.busy ? "正在回到观测位置…" : pending ? "请求已发送…" : "回到观测位置";
+  $("t_start").disabled = busy;
+}
+$("t_observe").onclick = () => {
+  observeUi(); if ($("t_observe").disabled) return;
+  stopHold(); observePendingUntil = Date.now() + 8000;
+  T.trashCmd.publish({data:"observe"}); log("已请求机械臂回到观测位置"); observeUi();
+};
+setInterval(observeUi, 500);
+const STN = { IDLE: "待命", PATROL: "巡逻中", FOUND: "发现垃圾", APPROACH: "开到站位", ARRIVE: "到位开抓", OBSERVE: "观察", GRASP: "抓取", PLACE: "放置", DONE: "完成", FAILED: "失败", STOPPED: "已停止", PAUSED: "已暂停" };
+function trashUi() { const t = S.trash; $("t_state").textContent = (STN[t.state] || t.state) + (t.look_only ? "（只看不抓）" : "") +
+    ""; $("t_detail").textContent = t.detail || "";
+  const c = t.counts;
+  $("c_r").textContent = c.recyclable; $("c_n").textContent = c.non_recyclable; $("c_h").textContent = c.hazardous;
+  $("t_fail").textContent = (t.failed || []).length; $("t_hold").textContent = t.holding || "空"; $("t_el").textContent = t.elapsed ? `${t.elapsed} s` : "—";
+  // 10-27：D435 模式 + 每次"停车→抓起"用时（≤ 8 s 绿、否则红）
+  $("t_mode").textContent = t.sweep_mode === "wrist" ? "腕部 D435 边走边看" : t.sweep_mode === "front" ? "车头相机（旧）" : "—";
+  const pt = t.pick_times || [];
+  if (pt.length) {
+    const last = pt[pt.length - 1], avg = pt.reduce((a, b) => a + b, 0) / pt.length, ok = pt.filter(v => v <= 8).length;
+    $("t_pick").innerHTML = `<span style="color:var(${last <= 8 ? "--ok" : "--bad"})">上次 ${last.toFixed(1)} s</span> · 平均 ${avg.toFixed(1)} s · ≤8 s ${ok}/${pt.length}`;
+  } else $("t_pick").textContent = "—";
+  $("t_events").innerHTML = ""; (t.events || []).slice().reverse().forEach(e => { const li = document.createElement("li"); li.textContent = e; $("t_events").appendChild(li); }); }
+// ---------- 一键控制（网页服务 /api/run，只认白名单里的几条命令） ----------
+const apiBase = (location.protocol === "file:" || !location.hostname) ? "http://localhost:8090" : "";
+let lastJob = "";
+async function api(action, ask) {
+  if (ask && !confirm(ask)) return;
+  try { const r = await fetch(apiBase + "/api/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }) });
+    const j = await r.json(); log(j.msg); } catch (e) { log("一键控制：连不上网页服务（" + e + "）"); }
+  pollCtl();
+}
+async function pollCtl() {
+  try { const st = await (await fetch(apiBase + "/api/status", { cache: "no-store" })).json();
+    $("c_nav").innerHTML = st.nav.running ? `<span style="color:var(--ok)">● 在跑</span>${st.nav.by_page ? "（网页开的）" : "（终端里开的）"}` : "○ 没开";
+    const t = S.trash || {}, a = S.arm || {};
+    $("c_trash").innerHTML = st.trash.running ? `<span style="color:var(--ok)">● 在跑</span>：${t.look_only === false ? (a.enabled === undefined ? "真抓（机械臂状态读取中）" : a.enabled ? "真抓（机械臂已授权）" : "真抓（机械臂没授权）") : "只看不抓"}` : "○ 没开";
+    const busy = st.job.busy;
+    ["b_nav_on", "b_nav_off", "b_look", "b_grasp", "b_trash_off"].forEach(id => $(id).disabled = busy);
+    $("b_nav_on").disabled = busy || st.nav.running; $("b_nav_off").disabled = busy || !st.nav.by_page;
+    const j = st.job.name ? `${st.job.t} ${st.actions[st.job.name]}：${busy ? "执行中…" : (st.job.out || "完成")}` : "";
+    $("c_job").textContent = j;
+    if (j && !busy && j !== lastJob) { lastJob = j; }
+  } catch (e) { $("c_job").textContent = "一键控制：连不上网页服务"; }
+}
+async function pollLoc() {
+  try { const j = await (await fetch(apiBase + "/api/loc", { cache: "no-store" })).json(); const h = j.health || {};
+    const col = h.level === "好" ? "--ok" : h.level === "一般" ? "--warn" : h.level === "差" ? "--bad" : "--muted";
+    $("locq").innerHTML = h.frac == null ? (h.level || "—") : `<span style="color:var(${col});font-weight:700">${h.level}</span>：激光点 ${Math.round(h.frac * 100)}% 落在墙上（10 cm 内）`;
+    const r = j.reloc; $("b_reloc").disabled = !!j.busy;
+    $("reloc_msg").textContent = j.busy ? "正在全图找位置…" : r ? `${r.t} ${r.msg || ""}${r.pose ? "（" + r.pose.join(", ") + "°）" : ""}` : "";
+  } catch (e) { }
+}
+setInterval(pollLoc, 2000); pollLoc();
+// ---------- 10-27 系统负载（GET /api/sys，1.5 s；页面在后台不拉） ----------
+async function pollSys() {
+  if (document.hidden) return;
+  let j;
+  try { j = await (await fetch(apiBase + "/api/sys", { cache: "no-store" })).json(); } catch (e) { $("sys_t").textContent = "连不上网页服务"; return; }
+  if (!j.t) { $("sys_t").textContent = "采样中…"; return; }
+  const cls = (v, w, b) => v == null ? "bad" : v >= b ? "bad" : v >= w ? "warn" : "ok";
+  const set = (id, txt, c) => { const e = $(id); e.textContent = txt; e.className = c || ""; };
+  $("sys_t").textContent = new Date(j.t * 1000).toLocaleTimeString();
+  set("sys_cpu", j.cpu_total.toFixed(0) + "%", cls(j.cpu_total, 60, 85));
+  set("sys_load", j.load.map(v => v.toFixed(1)).join(" / ") + "（满 " + j.ncpu + "）", cls(j.load[0], j.ncpu * 0.7, j.ncpu));
+  set("sys_gpu", j.gpu == null ? "—" : j.gpu.toFixed(0) + "%", cls(j.gpu, 85, 99));
+  const tj = j.temps["tj-thermal"]; set("sys_tj", tj == null ? "—" : tj.toFixed(0) + "°C", cls(tj, 75, 90));
+  const vin = j.rails.VDD_GPU_SOC, tw = Object.values(j.rails).reduce((a, r) => a + r.W, 0);
+  set("sys_pwr", vin ? (vin.mV / 1000).toFixed(2) + " V · " + tw.toFixed(1) + " W" : "—", vin ? cls(-vin.mV, -11500, -11000) : "");
+  set("sys_mem", (j.mem_used_mb / 1024).toFixed(1) + " / " + (j.mem_total_mb / 1024).toFixed(0) + " GB");
+  set("sys_tf", j.tf_age == null ? "查不到" : j.tf_age.toFixed(2) + " s", cls(j.tf_age, 0.25, 0.5));
+  $("sys_cores").innerHTML = j.cores.map((c, i) => `<div class="${c >= 90 ? "hot" : c >= 70 ? "warm" : ""}" style="height:${Math.max(2, c)}%" title="核 ${i}：${c.toFixed(0)}% @ ${j.freq_mhz[i] || "?"} MHz"></div>`).join("");
+  $("sys_top").innerHTML = (j.top || []).map(p => `<tr title="${p.cmd.replace(/"/g, "&quot;")}"><td>${p.name}</td><td class="n ${p.cpu >= 300 ? "bad" : p.cpu >= 100 ? "warn" : ""}">${p.cpu.toFixed(0)}%</td><td class="n" style="color:var(--muted)">${p.nice ? "nice " + p.nice : ""}</td><td class="n" style="color:var(--muted)">${p.pid}</td></tr>`).join("");
+  const al = [];
+  (j.top || []).filter(p => p.cpu >= 300).forEach(p => al.push(`${p.name} 占 ${(p.cpu / 100).toFixed(1)} 个核`));
+  if (j.load[0] >= j.ncpu) al.push(`负载 ${j.load[0].toFixed(1)} ≥ 核数 ${j.ncpu}`);
+  if (j.tf_age == null || j.tf_age >= 0.5) al.push(j.tf_age == null ? "定位 TF 查不到" : `定位延迟 ${j.tf_age.toFixed(2)} s（> 0.5 s）`);
+  $("sysalert").style.display = al.length ? "block" : "none"; $("sysalert").textContent = "⚠ " + al.join("；");
+  // 曲线：最近 2 分钟
+  const cv = $("sysplot"), W = cv.width = cv.clientWidth * devicePixelRatio, H = cv.height = cv.clientHeight * devicePixelRatio, g = cv.getContext("2d");
+  const h = j.hist || []; if (h.length < 2) return;
+  const t0 = h[h.length - 1][0] - 120, X = t => (t - t0) / 120 * W;
+  g.setLineDash([4 * devicePixelRatio, 4 * devicePixelRatio]); g.strokeStyle = css("--bad"); g.globalAlpha = .5; g.beginPath(); g.moveTo(0, H / 2); g.lineTo(W, H / 2); g.stroke();
+  g.setLineDash([]); g.globalAlpha = 1; g.lineWidth = 1.5 * devicePixelRatio;
+  [[1, 100, "--accent"], [4, 1.0, "--bad"]].forEach(([k, mx, col]) => {
+    g.strokeStyle = css(col); g.beginPath(); let started = false;
+    h.forEach(r => { if (r[k] == null) { started = false; return; } const x = X(r[0]), y = H - Math.min(1, r[k] / mx) * (H - 2) - 1; started ? g.lineTo(x, y) : g.moveTo(x, y); started = true; });
+    g.stroke(); });
+}
+setInterval(pollSys, 1500); pollSys();
+$("b_reloc").onclick = () => api("relocalize");
+$("b_nav_on").onclick = () => api("nav_start", "开导航：底盘会上电，但不会自己走。确定？");
+$("b_nav_off").onclick = () => api("nav_stop", "关导航：车会停在原地，导航 / 定位全部关掉。确定？");
+$("b_look").onclick = () => api("trash_look");
+$("b_grasp").onclick = () => api("trash_grasp", "真抓：车看到垃圾会开过去，机械臂会伸出来抓。\n确认车旁边有人、急停在手边、机械臂周围没人没东西？");
+$("b_trash_off").onclick = () => api("trash_stop", "关捡垃圾整套（正在抓的话机械臂会缓停）。确定？");
+setInterval(pollCtl, 2000); pollCtl();
+// 地图：网页服务存着最新的 /map（PNG），版本号变了才重新下载
+let mapVer = 0;
+async function pollMap() {
+  try { const j = await (await fetch(apiBase + "/api/map?v=" + mapVer, { cache: "no-store" })).json();
+    if (j.laser) S.laser = j.laser;
+    if (!j.png) { if (!j.ver) $("hint").textContent = "地图：" + (j.msg || "还没有"); return; }
+    const img = new Image();
+    img.onload = () => { mapVer = j.ver; S.mapImg = img;
+      S.map = { width: j.width, height: j.height, resolution: j.resolution, origin: { position: { x: j.origin[0], y: j.origin[1] } } };
+      $("hint").textContent = "滚轮缩放 · 拖动平移 · 选好模式后在地图上按下并拖出方向 · 红点 = 激光（和墙对上 = 定位对）"; draw(); };
+    img.src = "data:image/png;base64," + j.png;
+  } catch (e) { /* 网页服务连不上：下次再试 */ }
+}
+setInterval(pollMap, 3000); pollMap();
+// ---------- 捡垃圾操作区（网页画） ----------
+// 拖矩形 → POST /api/zone → web_server 存 ~/.ros/fwmid_trash/trash_zone.json 并发 /trash_zone_cmd 给 trash_picker；
+// trash_picker 重启时自己也读这个文件，所以画一次就够了。
+// 10-30：网页服务只存一个区。多个操作区的列表记在这个浏览器（localStorage），开始后由 zones.js 一个个发下去；
+// 列表第 1 个区平时也会下发，所以别的页面 / 终端直接点开始，车扫的就是第 1 个区（和以前一样）。
+async function pollZone() {
+  try { const j = await (await fetch(apiBase + "/api/zone", { cache: "no-store" })).json();
+    S.zoneSaved = j.zone || null; S.zoneSavedPoly = j.poly || null;
+    if (!j.zone) $("zonetxt").textContent = "当前没有已保存的操作区，请点「画操作区」重新绘制";
+    else $("zonetxt").innerHTML = `已下发给车的区域：${j.poly ? FWZones.fmtRect(j.poly) : `x ${j.zone[0].toFixed(2)}~${j.zone[1].toFixed(2)}、y ${j.zone[2].toFixed(2)}~${j.zone[3].toFixed(2)}`}　` +
+      (j.picker_running ? '<span style="color:var(--ok)">捡垃圾程序在跑</span>' : '<span style="color:var(--warn)">捡垃圾程序没在跑，启动时自动读</span>');
+    if (!ZL.length && j.zone && !zlLoaded) { ZL = [{ zone: (j.poly || j.zone).slice(), corner: "auto" }]; saveZL(); }   // 浏览器里没有：拿车上那个区
+    draw();
+  } catch (e) { $("zonetxt").textContent = "已下发给车的区域：连不上网页服务"; }
+}
+async function postZone(z) {   // → {ok, msg}
+  try {
+    const resp = await fetch(apiBase + "/api/zone", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(FWZones.zoneBody(z)) });   // 多边形带 poly
+    const j = await resp.json(); pollZone(); return j;
+  } catch (e) { return { ok: false, msg: "连不上网页服务" }; }
+}
+const store = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } },
+                set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* 隐私模式：刷新后不记得 */ } } };
+let zlLoaded = false;
+try { const v = JSON.parse(store.get("fwmid_zones") || "null"); if (Array.isArray(v)) { ZL = v.filter(q => FWZones.normRect(q.zone)); zlLoaded = true; } } catch (e) { }
+function saveZL() { store.set("fwmid_zones", JSON.stringify(ZL)); zlLoaded = true; }
+function syncClearedZone() {
+  const stamp = S.trash?.zone_cleared_at;
+  if (!S.trash?.zone_cleared || !stamp || store.get('fwmid_zone_clear_ack') === String(stamp)) return;
+  // A backend deletion invalidates browser copies, including a paused session.
+  ZL = []; saveZL();
+  window.PatrolMission?.resetDraft();
+  S.zoneSaved = null; S.zoneSavedPoly = null; S.plan = [];
+  zrect = null; zedit = null; drag = null;
+  store.set('fwmid_zone_clear_ack', String(stamp));
+  window.regionOverlaysHidden = true;
+  setRegionOverlaysHidden(true); draw();
+}
+$("z_delete").onclick = () => {
+  if (!ros?.isConnected) { log('未连接机器人，未删除操作区'); return; }
+  if (patrolActive()) { log('请先停止巡逻，等待收尾后再删除操作区'); return; }
+  T.trashCmd.publish({data:'clear_zone'});
+  log('已请求删除操作区，等待机器人确认');
+};
+function syncFirst() { if (ZL.length && !patrolActive()) postZone(ZL[0].zone).then(j => { if (!j.ok) log("操作区没发下去：" + (j.msg || "")); }); }
+function addZone(r) {
+  const z = FWZones.normRect([r.x0, r.x1, r.y0, r.y1]), bad = FWZones.rectProblem(z);
+  if (bad) { alert("这个框不行：" + bad); return; }
+  window.showRegionOverlays();
+  ZL = [{ zone: z, corner: "auto" }];
+  saveZL(); log(`画操作区：${FWZones.fmtRect(z)}`);
+  syncFirst(); draw();
+}
+// Display-only clearing: polling keeps the task state, but cannot redraw hidden
+// overlays. Never publish commands, delete plans, or alter an active mission.
+function setRegionOverlaysHidden(hidden) {
+  window.regionOverlaysHidden = hidden;
+  store.set("fwmid_region_overlays_hidden", hidden ? "1" : "0");
+  $("z_clear_view").textContent = hidden ? "恢复区域显示" : "清除区域显示";
+  $("z_clear_view").setAttribute("aria-pressed", String(hidden));
+  draw();
+}
+window.showRegionOverlays = () => setRegionOverlaysHidden(false);
+$("z_clear_view").onclick = () => {
+  zrect = null; zedit = null; drag = null;
+  setRegionOverlaysHidden(!window.regionOverlaysHidden);
+  log(window.regionOverlaysHidden ? "已清除区域显示，机器人任务保持原状；点击「恢复区域显示」可查看" : "已恢复区域显示");
+};
+setRegionOverlaysHidden(store.get("fwmid_region_overlays_hidden") === "1");
+function rectPath(z) { const [a0, b0] = w2s(z[0], z[3]), [a1, b1] = w2s(z[1], z[2]); return [a0, b0, a1 - a0, b1 - b0]; }
+function drawZoneList() {   // 操作区：紫框（多边形按顶点画）
+  const purple = "#8b5cf6";
+  ZL.forEach((q, i) => {
+    const [x, y] = rectPath(FWZones.polyBBox(FWZones.zonePoints(q.zone)));
+    ctx.strokeStyle = purple; ctx.lineWidth = 1.8; polyPath(zonePts(i)); ctx.stroke();
+    ctx.fillStyle = purple; ctx.font = "bold 13px sans-serif"; ctx.fillText("操作区", x + 5, y + 16);
+  });
+}
+function zoneUi() { window.PatrolMission?.update(); }
+setInterval(zoneUi, 1000);
+setInterval(pollZone, 10000); pollZone(); zoneUi();
+// ---------- 录制（网页服务 /api/rec；后端跑 rec_start.sh / rec_stop.sh，rosbag 自己甩后台） ----------
+// 录的是"除雷达外的全部话题 + 机械臂腕部相机 3 Hz"，和终端里 `bash ~/calib/rec_start.sh` 完全一样。
+let recBusy = false;
+async function recCtl(cmd, ask) {
+  if (ask && !confirm(ask)) return;
+  const note = ($("rec_note").value || "").trim();
+  try {
+    const r = await fetch(apiBase + "/api/rec", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cmd, note }) });
+    const j = await r.json();
+    log(j.msg || (j.ok ? "已提交" : "失败"));
+    $("rec_msg").textContent = j.msg || "";
+    if (!j.ok) alert(j.msg || "失败");
+  } catch (e) { log("录制：连不上网页服务（" + e + "）"); }
+  pollRec();
+}
+function fmtDur(s) {
+  s = Math.max(0, Math.round(s));
+  const m = Math.floor(s / 60);
+  return m ? `${m} 分 ${String(s % 60).padStart(2, "0")} 秒` : `${s} 秒`;
+}
+async function pollRec() {
+  try {
+    const j = await (await fetch(apiBase + "/api/rec", { cache: "no-store" })).json();
+    recBusy = !!j.busy;
+    $("rec_start").disabled = recBusy || j.recording;
+    $("rec_stop").disabled = recBusy || !j.recording;
+    const rows = [];
+    if (j.busy) rows.push(`<span style="color:var(--warn)">⏳ 正在${j.cmd === "start" ? "启动录制" : "停止并出汇总"}…</span>`);
+    if (j.recording) {
+      const b = j.bag || {};
+      const wrist = b.wrist === true ? '<span style="color:var(--ok)">腕部相机已进包 ✔</span>'
+                                    : b.wrist === false ? '<span style="color:var(--bad)">腕部话题没进包（perception.service 在跑吗）</span>'
+                                                        : "腕部话题检查中…";
+      rows.push(`<span style="color:var(--ok);font-weight:700">● 正在录</span> ${j.name}<br>`
+        + `已录 ${fmtDur(j.seconds)} · 已写 ${j.size_mb} MB · 磁盘剩 ${j.disk_free_gb} GB<br>`
+        + `已订阅 ${b.topics == null ? "?" : b.topics} 个话题 · ${wrist}`);
+    } else if (!j.busy) {
+      rows.push(`<span style="color:var(--muted)">○ 没在录</span> · 磁盘剩 ${j.disk_free_gb} GB`);
+    }
+    $("rec_msg").innerHTML = rows.join("<br>");
+    $("rec_last").textContent = j.last ? ("最近：" + j.last) : "";
+  } catch (e) { $("rec_msg").textContent = "录制：连不上网页服务"; }
+}
+setInterval(pollRec, 2000); pollRec();
+$("rec_start").onclick = () => recCtl("start");
+$("rec_stop").onclick = () => recCtl("stop", "停止录制并出汇总（约 10 秒）。确定？");
+function log(s) { const li = document.createElement("li"); li.textContent = `网页：${s}`; li.style.color = "var(--accent)"; $("rosout").prepend(li); }
+camRestore(); draw(); connect(); pollLive();
+</script>
+<script src="mission.js"></script>
+</body>
+</html>

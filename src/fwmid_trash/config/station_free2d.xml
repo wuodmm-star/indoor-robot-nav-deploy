@@ -1,0 +1,12 @@
+<!-- Grasp-station relocation: Free2D route, turn-in-place-capable controller.
+     No fallback to Lattice/Dubins. Collision checks remain in Nav2 and picker. -->
+<root main_tree_to_execute="MainTree">
+  <BehaviorTree ID="MainTree">
+    <PipelineSequence name="GraspStationWithReplanning">
+      <RateController hz="1.0">
+        <ComputePathToPose goal="{goal}" path="{path}" planner_id="Free2D"/>
+      </RateController>
+      <FollowPath path="{path}" controller_id="CoverageFollow" goal_checker_id="general_goal_checker"/>
+    </PipelineSequence>
+  </BehaviorTree>
+</root>

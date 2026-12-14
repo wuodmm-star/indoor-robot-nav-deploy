@@ -1,0 +1,51 @@
+# colcon / catkin
+build/
+install/
+log/
+devel/
+logs/
+.catkin_workspace
+COLCON_IGNORE_LOCAL
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# C/C++
+*.o
+*.so
+*.a
+compile_commands.json
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*~
+
+# ROS data (never commit site data)
+*.bag
+*.db3
+*.mcap
+*.pcd
+*.ply
+*.las
+*.pgm
+maps/
+rosbag*/
+
+# Models
+*.pt
+*.pth
+*.onnx
+*.engine
+*.trt
+
+# Secrets
+.env
+*.pem
+*.key
+id_rsa*
+id_ed25519*

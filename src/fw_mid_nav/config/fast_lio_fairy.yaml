@@ -1,0 +1,45 @@
+# FAST-LIO（RoboSense ROS2 版 fast_lio_robosense）参数：RoboSense Fairy 48 线、10 Hz、雷达内置 IMU。
+# 数值与 10-10 建 3D 地图（site_3d.pcd）时相同。
+/**:
+  ros__parameters:
+    # 以下 7 个数值也与建图时相同
+    feature_extract_enable: false
+    point_filter_num: 2
+    max_iteration: 3
+    filter_size_surf: 0.3
+    filter_size_map: 0.3
+    cube_side_length: 1000.0
+    runtime_pos_log_enable: false
+    common:
+      lid_topic: "/rslidar_points_init"
+      imu_topic: "/rslidar_imu_init"
+      time_sync_en: false
+      time_offset_lidar_to_imu: 0.0
+    preprocess:
+      lidar_type: 6            # RSM1_BREAK：RoboSense XYZIRT（逐点绝对时间戳）。注意：本版本枚举多了 MID360=4，
+                               # 所以 RSM1_BREAK 是 6（别的 FAST-LIO 版本里可能是 5，不能照抄），与建图时同一条处理路径
+      scan_line: 48
+      timestamp_unit: 0
+      blind: 0.8               # 去掉车身附近（雷达在车中心前 0.28 m）
+    mapping:
+      max_search_dist_surf: 1.0
+      num_sub_cloud: 1
+      acc_cov: 0.1
+      gyr_cov: 0.1
+      b_acc_cov: 0.0001
+      b_gyr_cov: 0.0001
+      fov_degree: 360.0
+      det_range: 60.0
+      extrinsic_est_en: false  # IMU 在雷达内部，数据已在雷达坐标系
+      extrinsic_T: [0.0, 0.0, 0.0]
+      extrinsic_R: [1.0, 0.0, 0.0,
+                    0.0, 1.0, 0.0,
+                    0.0, 0.0, 1.0]
+    publish:
+      path_en: false
+      scan_publish_en: true
+      dense_publish_en: false
+      scan_bodyframe_pub_en: true   # 3D 定位用这份去畸变点云（/cloud_registered_body，时间戳=扫描结束时刻）
+    pcd_save:
+      pcd_save_en: false
+      interval: -1

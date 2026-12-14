@@ -1,0 +1,3 @@
+<library path="fwmid_tf_rotation_shim">
+<class name="fwmid_tf_rotation_shim::RotationShimController" type="fwmid_tf_rotation_shim::RotationShimController" base_class_type="nav2_core::Controller"><description>Upstream rotation shim with age-checked latest TF queries.</description></class>
+</library>

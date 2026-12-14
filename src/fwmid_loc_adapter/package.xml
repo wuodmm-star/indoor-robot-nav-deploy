@@ -1,0 +1,20 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>fwmid_loc_adapter</name>
+  <version>0.1.0</version>
+  <description>FASTLIO2_ROS2 localizer 适配节点：map→camera_init 换算成车上的 map→base_link / map→odom，和 hdl 并行对比</description>
+  <maintainer email="maintainer@example.com">maintainer</maintainer>
+  <license>Apache-2.0</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>rclcpp</depend>
+  <depend>geometry_msgs</depend>
+  <depend>nav_msgs</depend>
+  <depend>std_msgs</depend>
+  <depend>std_srvs</depend>
+  <depend>tf2_msgs</depend>
+  <depend>tf2_ros</depend>
+  <depend>interface</depend>
+  <depend>eigen</depend>
+  <exec_depend>localizer</exec_depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

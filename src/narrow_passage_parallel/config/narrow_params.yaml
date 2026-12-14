@@ -1,0 +1,79 @@
+# 窄门桥接节点参数（唯一改动点）
+# 用法:
+#   python3 narrow_passage_bridge.py --ros-args --params-file narrow_params.yaml
+# 或直接:  ./start_narrow.sh
+#
+# 改这里一处，节点所有行为同步变。改完重启节点即可，不用改代码。
+/narrow_passage_bridge:
+  ros__parameters:
+
+    # ---------- 输入 ----------
+    map_topic: "/map"                      # 2D 占据栅格地图
+    cloud_topic: "/rslidar_points_scan"    # 去车身后的点云
+    base_frame: "base_link"
+    map_frame: "map"
+
+    # ---------- 局部栅格（只能在车前 3m x 4m 内看）----------
+    resolution: 0.05        # 与地图一致; 5cm 一格
+    grid_width: 4.0         # 横向总宽 m
+    max_forward: 3.0        # 前向深度 m
+    min_range: 0.15         # 太近的点丢掉（车身自己）
+    min_height: 0.10
+    max_height: 2.00
+
+    # ---------- 车体与安全余量 ----------
+    # 实测: Nav2 footprint = [[-0.35,-0.30],[0.35,0.30]] → 车 0.70 x 0.60 m
+    footprint_width: 0.60   # 车宽 m（必须与 Nav2 footprint 一致）
+    # 【B】每边必留净空 m → 要求净宽 = 0.60 + 2*0.05 = 0.70 m
+    #   原值 0.10（要求 0.80 m）。改成 0.05 的原因：
+    #   5cm 占据栅格的量化误差量级（每边最多 5cm）与 0.10m 的设计余量同量级，
+    #   结果余量被量化误差吃掉而不是留给真实间隙。现场这道门物理净宽 0.81~0.83 m
+    #   （200 帧按高度分层 1cm 实测），每边真实余量 0.105~0.115 m，
+    #   但地图量出来只有 0.75~0.80 m。
+    #   代价（必须知情）：所有门的保证余量从 0.10 m/边 降到 0.05 m/边。
+    side_margin: 0.05
+
+    # ---------- 门洞几何判定 ----------
+    min_gate_length: 0.20   # 两侧墙要连续看到多深才算"一道门"
+                            #   0.45(核心默认) → 0.30 → 【0.20，2026-10-14】
+                            #   0.20 m = 4 行 @5cm。实测门的存在判定会偶发抖动（约 2.4%
+                            #   的帧判成 NO_GATE），而 NO_GATE 会打断接管 → 降低这个阈值
+                            #   让"门的存在"更稳。0.20m 仍远大于单行散斑（那已被时域确认
+                            #   + 形态学滤掉），不会把杂物当成门。
+    min_gate_width: 0.45
+    max_gate_width: 1.60
+
+    # ---------- 时域确认（散斑剔除）----------
+    # 一帧就出现的孤立回波（墙面边缘杂散 / 多径）不算障碍。
+    # 实车实测：门框左墙内面 y≈+0.43，但 y≈+0.41~0.42 有 5 个杂散点
+    # （23 万个点里的 5 个）落进 5cm 格子 [0.40,0.45]，整格被标占据，
+    # 把地图本来 17 格(0.85m) 的门洞缩成 15 格(0.75m) → 误判 BLOCKED。
+    # 连续 confirm_window 帧中命中 >= confirm_min_hits 帧才算确认障碍。
+    confirm_window: 4
+    confirm_min_hits: 2
+
+    # ---------- 判定开关（2026-10-14 现场要求：只按净宽判定） ----------
+    # 四个都 false = 只看「净宽 >= 0.70 m」就放行。
+    # ⚠️ 关掉之后，下列情况【不再】阻止通行：
+    #    门内有障碍物 / 门内有地图未知区 / 门前净空带有障碍 / 玻璃区保护
+    # 想恢复严格判定：把对应项改成 true，重启节点即可，不用改代码。
+    check_obstacle_in_gate: false
+    check_unknown_in_gate: false
+    check_approach: false
+    check_glass: false
+
+    # ---------- 玻璃 ----------
+    # 本机没有玻璃检测器 → 必须 fail-closed。这里给一个半径 0 的假圆表示"没有玻璃区"。
+    glass_zones: [1000000.0, 1000000.0, 0.0]
+    glass_open_verified: false
+
+    # ---------- 判定阈值 ----------
+    staging_distance_m: 3.50      # 距门多近算"已到待行位"
+                                  #   0.80 → 2.00 → 【3.50，更加宽容】
+                                  #   局部栅格前向只有 3.0 m，所以 3.50 > 3.0 意味着：
+                                  #   【只要认出一道门（active=true）就算已到待行位】，
+                                  #   不再因为门在 2~2.9 m 处而判 false。
+                                  #   实测 staging 一直 false，就是卡在这个距离门槛上。
+    exit_clear_distance_m: 1.20   # 车尾净空检查距离
+    cloud_timeout_s: 1.00         # 点云超时报 LIDAR_STALE
+    compute_period_s: 0.20        # 5 Hz

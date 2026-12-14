@@ -1,0 +1,10 @@
+<library path="fwmid_lateral_shift">
+  <class name="fwmid_behaviors/LateralShift" type="fwmid_behaviors::LateralShift" base_class_type="nav2_core::Behavior">
+    <description>横移指定距离（cmd_vel.linear.y，带碰撞检查）。动作类型复用 nav2_msgs/DriveOnHeading：target.y = 横移距离（左正），speed = 速度大小</description>
+  </class>
+</library>
+<library path="fwmid_axis_drive">
+  <class name="fwmid_behaviors/AxisDrive" type="fwmid_behaviors::AxisDrive" base_class_type="nav2_core::Behavior">
+    <description>沿门轴直行并修正方向（修正量按底盘转向死区处理），带碰撞检查。DriveOnHeading 动作：target.x 距离、target.y 出发横偏、target.z 出发车头偏角</description>
+  </class>
+</library>

@@ -1,0 +1,39 @@
+<!-- FW-mid 导航行为树（单个目标点）
+     全局规划：路线失效或目标变了才重新规划（每秒检查一次）+ 局部控制跟线；失败时按顺序做两个恢复动作，都做过还失败就放弃这个目标：
+       1. ClearFarObstacles：清掉代价地图里离车 3 m 以外的障碍（reset_distance 3.0）
+       2. BackUpALittle：直线后退 0.3 m（0.05 m/s，behavior_server 的 BackUp 带碰撞检查）
+          2026-10-16 实车：原来是原地转一整圈，车斜卡在窄门里时越转越卡（41°→66° 碰门框），改成后退
+     只用这两个恢复动作。 -->
+<root main_tree_to_execute="MainTree">
+  <BehaviorTree ID="MainTree">
+    <RecoveryNode number_of_retries="2" name="NavigateRecovery">
+      <PipelineSequence name="NavigateWithReplanning">
+        <!-- 2026-10-14 局部/全局适配：不再每秒重新规划，只在"路线被挡住（IsPathValid 失败）"或"目标换了"时才重新规划
+             （写法同 Nav2 自带 navigate_w_replanning_only_if_path_becomes_invalid.xml）。
+             原因：每秒重规划时，车略冲过目标又不准倒车，规划器会画出"往前绕一大圈再回来"的路线，车就开走了。 -->
+        <RateController hz="1.0">
+          <Fallback>
+            <ReactiveSequence>
+              <Inverter>
+                <GlobalUpdatedGoal/>
+              </Inverter>
+              <IsPathValid path="{path}"/>
+            </ReactiveSequence>
+            <ComputePathToPose goal="{goal}" path="{path}" planner_id="GridBased"/>
+          </Fallback>
+        </RateController>
+        <FollowPath path="{path}" controller_id="FollowPath"/>
+      </PipelineSequence>
+      <ReactiveFallback name="RecoveryFallback">
+        <GoalUpdated/>
+        <RoundRobin name="RecoveryActions">
+          <Sequence name="ClearFarObstacles">
+            <ClearCostmapExceptRegion name="ClearLocalExcept3m" service_name="local_costmap/clear_except_local_costmap" reset_distance="3.0"/>
+            <ClearCostmapExceptRegion name="ClearGlobalExcept3m" service_name="global_costmap/clear_except_global_costmap" reset_distance="3.0"/>
+          </Sequence>
+          <BackUp name="BackUpALittle" backup_dist="0.30" backup_speed="0.05" time_allowance="15"/>
+        </RoundRobin>
+      </ReactiveFallback>
+    </RecoveryNode>
+  </BehaviorTree>
+</root>

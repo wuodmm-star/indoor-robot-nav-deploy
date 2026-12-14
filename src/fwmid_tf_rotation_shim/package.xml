@@ -1,0 +1,11 @@
+<?xml version="1.0"?><package format="3">
+<name>fwmid_tf_rotation_shim</name><version>0.1.0</version>
+<description>Rotation shim TF lookup correction; upstream velocity control retained.</description>
+<maintainer email="maintainer@example.com">maintainer</maintainer><license>Apache-2.0</license>
+<buildtool_depend>ament_cmake</buildtool_depend>
+<depend>nav2_rotation_shim_controller</depend><depend>nav2_regulated_pure_pursuit_controller</depend>
+<depend>nav2_core</depend><depend>nav2_controller</depend><depend>nav2_costmap_2d</depend>
+<depend>rclcpp</depend><depend>geometry_msgs</depend><depend>nav_msgs</depend>
+<depend>tf2_ros</depend><depend>tf2_geometry_msgs</depend><depend>pluginlib</depend>
+<depend>angles</depend><depend>nav2_util</depend>
+<export><build_type>ament_cmake</build_type></export></package>

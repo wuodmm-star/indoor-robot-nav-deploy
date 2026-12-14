@@ -1,0 +1,21 @@
+<!-- 窄门预对正"第一段"行为树（2026-10-16，由 door_prealign_node 在发 navigate_to_pose 时指定）：
+     开到门前摆正点停下。与 navigate_fw_mid.xml 相同的"路线失效或目标变了才重新规划"，但【不做恢复动作】
+     （不清代价地图、不原地转一整圈）：门口空间小，出问题立刻把结果交回预判节点，由它决定接着穿门还是改为普通导航。 -->
+<root main_tree_to_execute="MainTree">
+  <BehaviorTree ID="MainTree">
+    <PipelineSequence name="NavigateToStagingPose">
+      <RateController hz="1.0">
+        <Fallback>
+          <ReactiveSequence>
+            <Inverter>
+              <GlobalUpdatedGoal/>
+            </Inverter>
+            <IsPathValid path="{path}"/>
+          </ReactiveSequence>
+          <ComputePathToPose goal="{goal}" path="{path}" planner_id="GridBased"/>
+        </Fallback>
+      </RateController>
+      <FollowPath path="{path}" controller_id="FollowPath"/>
+    </PipelineSequence>
+  </BehaviorTree>
+</root>

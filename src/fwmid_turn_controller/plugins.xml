@@ -1,0 +1,4 @@
+<library path="fwmid_turn_controller">
+ <class name="fwmid_turn_controller::RotationShim" type="fwmid_turn_controller::RotationShim" base_class_type="nav2_core::Controller"><description>Fresh latest TF rotation shim with fail-closed TF and collision handling.</description></class>
+ <class name="fwmid_turn_controller::PurePursuit" type="fwmid_turn_controller::PurePursuit" base_class_type="nav2_core::Controller"><description>RPP with command-based angular acceleration ramp.</description></class>
+</library>

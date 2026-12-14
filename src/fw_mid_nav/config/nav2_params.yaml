@@ -1,0 +1,448 @@
+# FW-mid 导航参数（Nav2 Humble）。
+# 全局规划 Smac Lattice（按车身外形规划；2026-10-14 由 Smac 2D 换来，最初为 NavFn）；局部控制 MPPI（Nav2 主推的采样式模型预测控制），外面套"先转好再走"（RotationShim）；
+# 局部避障 STVL（3D 体素，标记用孤立点过滤后的点云）；全局代价地图 = 2D 地图 + 实时 /scan 障碍。
+# 车体 0.70 x 0.60 m；限速 0.2 m/s、0.3 rad/s（用户要求慢速）；不倒车；膨胀 1.2 m / 3.0（2026-10-16 窄门，原 0.55 / 10）。
+
+bt_navigator:
+  ros__parameters:
+    use_sim_time: false
+    global_frame: map
+    robot_base_frame: base_link
+    odom_topic: /odom                    # 轮速里程计（速度）
+    bt_loop_duration: 10
+    default_server_timeout: 20
+    transform_tolerance: 1.5             # 3D 定位结果晚 0.2~0.7 s
+
+controller_server:
+  ros__parameters:
+    use_sim_time: false
+    controller_frequency: 20.0
+    failure_tolerance: 5.0
+    odom_topic: /odom
+    min_x_velocity_threshold: 0.001
+    min_y_velocity_threshold: 0.5
+    min_theta_velocity_threshold: 0.001
+    progress_checker_plugin: "progress_checker"
+    goal_checker_plugins: ["general_goal_checker"]   # 10-27 曾加 coverage_goal_checker → Nav2 Humble 有两个判据时行为树的 FollowPath（不指名）全被拒、车不动；撤回。下面那段定义留着但不加载
+    controller_plugins: ["FollowPath", "CoverageFollow"]   # 10-27 加 CoverageFollow（覆盖路线）
+    progress_checker:                    # 10 s 内走 0.2 m 或转 0.5 rad 都算有进展（原地转向不算卡住，2026-10-13 用户定）
+      plugin: "nav2_controller::PoseProgressChecker"
+      required_movement_radius: 0.2
+      required_movement_angle: 0.5
+      movement_time_allowance: 10.0
+    general_goal_checker:
+      plugin: "nav2_controller::SimpleGoalChecker"
+      stateful: true
+      xy_goal_tolerance: 0.15   # 11-06 59 车用户选 B：0.10 → 0.15（车停在离点 11 cm 时 RPP 在"转终点朝向/慢慢前进"间来回切、模式守卫一直拦停）。11-02 曾因"0.15 时实测到点差 11~15 cm"收紧到 0.10
+      yaw_goal_tolerance: 0.15
+    # 10-27 用户："操作区生成的路线不需要跟随得很准确，一定误差内都可以"——覆盖路线（picker 发 FollowPath 时指名）只看位置、不管朝向
+    coverage_goal_checker:
+      plugin: "nav2_controller::SimpleGoalChecker"
+      xy_goal_tolerance: 0.3
+      yaw_goal_tolerance: 3.14
+      stateful: true
+    # 先转好再走（2026-10-13 用户定）：路线方向与车头差 > 45° 时先原地转到位，再交给 MPPI 往前开，
+    # 避免起步时"原地转/往前走"来回切换（四轮在斜摆和回正之间来回摆）
+    FollowPath:
+      plugin: "fwmid_tf_rotation_shim::RotationShimController"
+      primary_controller: "nav2_mppi_controller::MPPIController"
+      closed_loop: false  # 11-02：抑制转向反复切换和反馈过冲
+    # 10-27 用户："局部规划原地旋转的权重加大，更容易原地旋转"
+      angular_dist_threshold: 0.35  # 11-02：抑制转向反复切换和反馈过冲
+      angular_disengage_threshold: 0.1   # 2026-10-16 窄门：原地转到与路线方向差 ~6° 以内才交给 MPPI（原默认 0.785 = 转到 45° 内就交，剩下的边走边转）
+      rotate_to_goal_heading: true       # 2026-10-16 窄门：到终点位置后由本控制器原地转到目标朝向（不靠 MPPI 边走边转）
+      forward_sampling_distance: 0.5
+      rotate_to_heading_angular_vel: 0.3
+      max_angular_accel: 1.2  # 11-06 59 车改回 1.2（10-28 值）：0.6 × 0.05 s = 每拍 0.03 rad/s，低于底盘原地转死区，车站在路径点上时原地转转不起来、10 s 判没进展（11-02 曾改 0.6 抑制过冲）
+      simulate_ahead_time: 1.0
+      # ---- MPPI ----
+      time_steps: 56                     # 预测 56 x 0.05 = 2.8 s
+      model_dt: 0.05
+      batch_size: 1000                   # Orin CPU：每次试 1000 条轨迹
+      vx_std: 0.1
+      vy_std: 0.0
+      wz_std: 0.4                        # 0.2 → 0.3 → 0.4：多采样原地转的动作（10-27 第 2 轮：用户“局部规划原地旋转调到更高”）
+      vx_max: 0.2
+      vx_min: 0.0                        # 不倒车。2026-10-16 仿真试过让 MPPI 慢速倒车（-0.1）：过门成功率反而略降（正面门 12→9/15），
+                                         # 所以"后退调整"只用在窄门预对正冲过摆正点时（Nav2 BackUp，见 behavior_server）
+      vy_max: 0.0
+      wz_max: 0.3
+      iteration_count: 1
+      prune_distance: 1.7
+      transform_tolerance: 1.5
+      temperature: 0.3
+      gamma: 0.015
+      motion_model: "DiffDrive"          # 四轮转向底盘按差速模型下指令（底盘自己算各轮转角），能原地转
+      visualize: true                    # rviz 里能看到 MPPI 选中的轨迹
+      reset_period: 1.0
+      regenerate_noises: false
+      TrajectoryVisualizer:
+        trajectory_step: 5
+        time_step: 3
+      # 2026-10-16 窄门：ObstaclesCritic → CostCritic（Nav2 推荐）。ObstaclesCritic 按车身算时，车身离墙 0.3 m 以内一律同分，
+      # 过窄处不会被推向中间；CostCritic 按车中心所在格的代价打分（通道里有"山谷"就往谷底走），车身只用来判断碰没碰。
+      critics: ["ConstraintCritic", "CostCritic", "GoalCritic", "GoalAngleCritic", "PathAlignCritic",
+                "PathFollowCritic", "PathAngleCritic", "PreferForwardCritic"]
+      ConstraintCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 4.0
+      GoalCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 5.0
+        threshold_to_consider: 1.4
+      GoalAngleCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 5.0                 # 原 3.0：快到终点时更早转向目标朝向（10-27 第 2 轮：用户“局部规划原地旋转调到更高”）
+        threshold_to_consider: 0.8       # 原 0.5 m（10-27 第 2 轮：用户“局部规划原地旋转调到更高”）
+      PreferForwardCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 5.0
+        threshold_to_consider: 0.5
+      CostCritic:                        # 2026-10-16 加，参数为 Nav2 默认值
+        enabled: true
+        cost_power: 1
+        cost_weight: 0.5                 # 10-31 用户"局部规划器避障参数调到最小"：原 3.81（Nav2 默认）。撞车判定 collision_cost 也乘这个权重，0.5 时撞车轨迹仍罚约 9000 分、远大于其它评分，照样不会选
+        critical_cost: 300.0
+        consider_footprint: true         # 按车身矩形判断碰撞
+        collision_cost: 1000000.0
+        near_goal_distance: 0.5
+      ObstaclesCritic:                   # 2026-10-16 起不在 critics 列表里（留着备切回）
+        enabled: true
+        cost_power: 1
+        repulsion_weight: 1.5
+        critical_weight: 20.0
+        consider_footprint: true         # 车是 0.73 x 0.50 的长方形，按真实外形算碰撞
+        collision_cost: 10000.0
+        collision_margin_distance: 0.1
+        near_goal_distance: 0.5
+        inflation_radius: 0.55           # 与局部代价地图膨胀一致（2026-10-14 由 0.45 改）
+        cost_scaling_factor: 10.0
+      PathAlignCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 14.0
+        max_path_occupancy_ratio: 0.05
+        trajectory_point_step: 3
+        threshold_to_consider: 0.5
+        offset_from_furthest: 20
+        use_path_orientations: true      # 2026-10-14 局部/全局适配：按 Smac Lattice 路线的车头朝向走（Nav2 文档：配合会规划朝向的 Smac 规划器时打开），到目标时车头就对
+      PathFollowCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 5.0
+        offset_from_furthest: 5
+        threshold_to_consider: 1.4
+      PathAngleCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 10.0                # 2.0 → 6.0 → 10.0：朝向偏离路径罚得更重 → 先原地转对准（10-27 第 2 轮：用户“局部规划原地旋转调到更高”）
+        offset_from_furthest: 4
+        threshold_to_consider: 0.5
+        max_angle_to_furthest: 0.3       # 1.0 → 0.5 → 0.3 rad：偏 > 17° 就开始重罚（10-27 第 2 轮：用户“局部规划原地旋转调到更高”）
+        forward_preference: true
+
+    # 2026-10-27 操作区覆盖路线专用（picker coverage:=true 发 FollowPath 时 controller_id = CoverageFollow）：
+    # 覆盖路线是 Fields2Cover 算好的直车道 + U 形弯，要的是"贴着线走"，Regulated Pure Pursuit 比 MPPI（会自己找轨迹、左右摆）稳；
+    # 外面同样套"先转好再走"。0.2 m/s（腕上 D435 3 Hz 要 2 帧确认，再快来不及在抓取窗口前停）。
+    # max_robot_pose_search_dist 1.0：相邻车道只隔 1 m，别把车"投影"到隔壁车道上
+    CoverageFollow:
+      plugin: "fwmid_tf_rotation_shim::RotationShimController"
+      primary_controller: "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
+      closed_loop: false  # 11-02：抑制转向反复切换和反馈过冲
+      angular_dist_threshold: 0.35  # 11-02：抑制转向反复切换和反馈过冲
+      angular_disengage_threshold: 0.1
+      forward_sampling_distance: 0.5
+      rotate_to_heading_angular_vel: 0.3
+      max_angular_accel: 1.2  # 11-06 59 车改回 1.2（10-28 值）：0.6 × 0.05 s = 每拍 0.03 rad/s，低于底盘原地转死区，车站在路径点上时原地转转不起来、10 s 判没进展（11-02 曾改 0.6 抑制过冲）
+      simulate_ahead_time: 1.0
+      rotate_to_goal_heading: true  # 11-02：抑制转向反复切换和反馈过冲
+      desired_linear_vel: 0.12   # 10-29 原 0.2：电池识别慢 2~3 s（同事 SAM 尺寸校验），0.2 冲过 0.3~0.5 m、补位倒车把电池扫走；0.12 冲过 ~0.3 m 仍在抓取窗口前
+      lookahead_dist: 0.5   # 10-31 操作区圆弧掉头（半径 0.5）：0.7 时弧上"车头 → 前视点"夹角 > 45° 就停下原地转（仿真每个弯 2 次、偏 0.28 m），
+                            # 0.5 一次不转、偏 ≤ 0.15 m（fwchassis 固件模型 + 定位噪声）。10-27 曾为"一定误差内即可"由 0.5 改 0.7
+      min_lookahead_dist: 0.5   # 10-27 用户：操作区路线一定误差内即可（原 0.35）
+      max_lookahead_dist: 1.0   # 10-27 用户：操作区路线一定误差内即可（原 0.8）
+      lookahead_time: 1.5
+      use_velocity_scaled_lookahead_dist: false
+      transform_tolerance: 1.5
+      min_approach_linear_velocity: 0.08
+      approach_velocity_scaling_dist: 0.4
+      use_collision_detection: true
+      max_allowed_time_to_collision_up_to_carrot: 0.5  # 11-02：用户设置碰撞预测时间为 0.5 秒
+      use_regulated_linear_velocity_scaling: true
+      use_cost_regulated_linear_velocity_scaling: false
+      regulated_linear_scaling_min_radius: 0.92   # 10-31 晚 原 0.6：弯越急越慢，半径 0.5 的掉头弧上 0.12×0.5/0.92 ≈ 0.065 m/s，wrist_detector 拖影 < 3 px（0.1 m/s 时 4 px 被门控拦）→ 转弯时也能识别，车道两头为"不出区 0.5 m"少走的那截靠弧上看到（仿真：转弯时 94% 不糊，整趟慢 10~15%）
+      regulated_linear_scaling_min_speed: 0.05    # 10-31 晚 原 0.08（下限压着弧上就慢不下来）
+      use_rotate_to_heading: true        # 原 false：路径中途急转弯（> 0.5 rad）也停下原地转（10-27）
+      rotate_to_heading_min_angle: 0.6  # 11-02：抑制转向反复切换和反馈过冲
+      rotate_to_heading_angular_vel: 0.3
+      allow_reversing: false
+      max_robot_pose_search_dist: 1.0
+      use_interpolation: true
+
+planner_server:
+  ros__parameters:
+    use_sim_time: false
+    expected_planner_frequency: 1.0
+    planner_plugins: ["GridBased", "Free2D"]   # 10-27 加 Free2D：不管朝向的 2D 规划，给捡垃圾巡逻换道用（GridBased 不变）
+    # 2026-10-14 全局规划器换成 Smac Lattice：规划时按真实车身（0.7 x 0.6 长方形）和朝向检查碰撞，窄得车身过不去的缝不会再走
+    #（Smac 2D 把车当一个点，曾画出穿窄缝的路线，MPPI 按车身算过不去 → "Optimizer fail to compute path" 卡住）。
+    # 运动基元用 Nav2 自带的差速版（5 cm 分辨率，含原地转向），不倒车。插件名仍叫 GridBased，行为树不用改。
+    # 切回：把下面 GridBased 整段换成注释里的 Smac 2D 或 NavFn 那段（Smac 2D 时可把全局膨胀半径改回 0.45）。
+    #   GridBased:
+    #     plugin: "nav2_navfn_planner/NavfnPlanner"
+    #     tolerance: 0.0
+    #     use_astar: false
+    #     allow_unknown: true
+    # GridBased:
+    #   plugin: "nav2_smac_planner/SmacPlanner2D"
+    #   tolerance: 0.125                   # 目标点被占时，允许在 12.5 cm 内找最近的可达点
+    #   downsample_costmap: false
+    #   downsampling_factor: 1
+    #   allow_unknown: true                # 与原 NavFn 相同
+    #   max_iterations: 1000000
+    #   max_on_approach_iterations: 1000
+    #   max_planning_time: 2.0             # 秒
+    #   cost_travel_multiplier: 2.0        # 越大越愿意绕开高代价（靠近障碍）的格子
+    #   use_final_approach_orientation: false
+    #   smoother:
+    #     max_iterations: 1000
+    #     w_smooth: 0.3
+    #     w_data: 0.2
+    #     tolerance: 1.0e-10
+    GridBased:
+      plugin: "nav2_smac_planner/SmacPlannerLattice"
+      lattice_filepath: "/opt/ros/humble/share/nav2_smac_planner/sample_primitives/5cm_resolution/0.5m_turning_radius/diff/output.json"
+      allow_unknown: true                # 与原来相同
+      tolerance: 0.25                    # 目标点被占时，允许在 25 cm 内找最近的可达点
+      max_iterations: 1000000
+      max_on_approach_iterations: 1000
+      max_planning_time: 5.0             # 秒
+      analytic_expansion_ratio: 3.5
+      analytic_expansion_max_length: 3.0
+      reverse_penalty: 2.0
+      change_penalty: 0.05
+      non_straight_penalty: 1.5  # 11-02：进一步偏向较短直线路径，保留碰撞检查
+      cost_penalty: 1.1  # 11-02：进一步偏向较短直线路径，保留碰撞检查
+      rotation_penalty: 5.0              # 原地转向的代价
+      retrospective_penalty: 0.015
+      lookup_table_size: 20.0
+      cache_obstacle_heuristic: false
+      allow_reverse_expansion: false     # 不倒车（与 MPPI vx_min: 0 一致）
+      smooth_path: true
+      smoother:
+        max_iterations: 1000
+        w_smooth: 0.3
+        w_data: 0.2
+        tolerance: 1.0e-10
+        do_refinement: true
+        refinement_num: 2
+    # 2026-10-27 用户："导航算法没有考虑到可以原地旋转"。实测 GridBased（Smac Lattice）：原地掉头规划成 3.37 m 的圈、
+    # 侧移 1 m 掉头（巡逻换道）规划失败——它按 0.5 m 转弯半径的 Dubins 曲线收尾、原地转代价 5.0。
+    # Free2D 只管从哪走（不管朝向），picker 换道时：原地转向 → CoverageFollow 直线跟过去 → 原地转到车道方向。
+    # 只有 picker 指名 planner_id=Free2D 才用它；平时导航和过窄门仍是 GridBased。
+    Free2D:
+      plugin: "nav2_smac_planner/SmacPlanner2D"
+      tolerance: 0.25
+      downsample_costmap: false
+      allow_unknown: false               # 换道只在已知区域里走
+      max_iterations: 1000000
+      max_on_approach_iterations: 1000
+      max_planning_time: 2.0
+      cost_travel_multiplier: 0.5  # 11-02：按点巡逻降低障碍软代价，硬碰撞检查保留
+      use_final_approach_orientation: false
+      smoother:
+        max_iterations: 10000  # 11-02：空旷段充分拉直，保留平滑碰撞检查
+        w_smooth: 0.3
+        w_data: 0.0  # 11-02：空旷段充分拉直，保留平滑碰撞检查
+        tolerance: 1.0e-10
+
+behavior_server:                         # 行为树恢复动作用 backup（2026-10-16 起：卡住时直线后退 0.3 m，原来是 spin 原地转一整圈）；spin / drive_on_heading / backup 也给窄门预对正用
+  ros__parameters:
+    use_sim_time: false
+    costmap_topic: local_costmap/costmap_raw
+    footprint_topic: local_costmap/published_footprint
+    cycle_frequency: 20.0                # 10-29 原 10：Spin / BackUp / AxisDrive 每拍判一次停没停，0.3 rad/s 下 10 Hz 一拍 1.7°；与 controller 20 Hz 同频（底盘指令 50 Hz 转发）
+    behavior_plugins: ["spin", "wait", "backup", "drive_on_heading", "lateral_shift", "axis_drive"]
+    spin:
+      plugin: "nav2_behaviors/Spin"
+    wait:
+      plugin: "nav2_behaviors/Wait"
+    backup:                              # Nav2 自带直线后退（带碰撞检查）。行为树卡住时后退 0.3 m；窄门预对正冲过摆正点时也由 door_prealign 调用退回
+      plugin: "nav2_behaviors/BackUp"
+      minimum_speed: 0.03                # 2026-10-16：同 drive_on_heading
+    drive_on_heading:                    # Nav2 自带直线前进（带碰撞检查）。窄门 v2：修横偏的斜开、沿门轴直穿
+      plugin: "nav2_behaviors/DriveOnHeading"
+      minimum_speed: 0.03                # 2026-10-16：减速收尾不低于 0.03 m/s（实测底盘 < ~0.012 m/s 不动、0.02 只出一半）
+    lateral_shift:                       # 2026-10-16 自定义（fwmid_behaviors 包）：横移，窄门 v2 lateral_mode:=crab 时用；需底盘蟹行档（10-14 实车试过横移不执行）
+      plugin: "fwmid_behaviors/LateralShift"
+      minimum_speed: 0.03
+    axis_drive:                          # 2026-10-16 自定义（fwmid_behaviors 包）：窄门 v2 直穿——沿门轴直行，按横偏/车头偏角修正方向
+      plugin: "fwmid_behaviors/AxisDrive" # 修正量 < w_min 时"打一下最小有效值 / 不打"（实测行驶中 < 2°/s 底盘不执行）
+      k_e: 2.5                         # 横偏 → 想要的车头偏角（rad/m）；20 cm 横偏 1.2 m 内收敛到 ~1 cm
+      k_h: 1.5
+      h_max_deg: 12.0                  # 边走边修横偏的最大车头偏角
+      tol_h_deg: 0.6
+      w_min: 0.04
+      w_max: 0.15
+      minimum_speed: 0.03
+      collision_check: "cell_center"   # 10-17：格子中心落进车身才算撞（Nav2 自带轮廓线法多算一整格；Gazebo 17 次直穿 11 次误停 → 0/9）
+      body_front: 0.365                # 10-27 车身 0.73 x 0.50（= costmap footprint；C++ 默认还是旧的 0.34/0.275）
+      body_rear: 0.365
+      body_half_width: 0.25
+    global_frame: odom
+    robot_base_frame: base_link
+    transform_tolerance: 1.5
+    max_rotational_vel: 0.3
+    min_rotational_vel: 0.1              # 2026-10-16 原 0.2：窄门预对正用 Spin 原地转，收尾慢一点，真车延迟下少转过头（实测真车 0.1 rad/s 也能可靠原地转）
+    rotational_acc_lim: 0.1              # 2026-10-16 原 0.5 → 0.3；10-29 → 0.1：固件模型里 Nav2 Spin 过头 ~10° 主因是延迟（固件 0.25 s + 定位 0.1 s + 车身 τ），频率无关；0.1 提前减速 → 最大 ~6°、用时 +0.1 s
+
+local_costmap:
+  local_costmap:
+    ros__parameters:
+      use_sim_time: false
+      update_frequency: 5.0
+      publish_frequency: 2.0
+      global_frame: odom
+      robot_base_frame: base_link
+      transform_tolerance: 0.5
+      rolling_window: true
+      width: 6
+      height: 6
+      resolution: 0.05
+      footprint: "[[-0.365, -0.25], [-0.365, 0.25], [0.365, 0.25], [0.365, -0.25]]"   # 2026-10-27 改 0.73 x 0.50（130 上 10-21 实测同款底盘 + 中文手册 725×515；原 0.68 x 0.55）
+      footprint_padding: 0.01            # Nav2 默认值，写明：实车外每边再留 1 cm（定位误差）
+      plugins: ["stvl_layer", "inflation_layer"]
+      stvl_layer:
+        plugin: "spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer"
+        enabled: true
+        voxel_decay: 15.0                # 线性衰减：标记 15 s 后消失（雷达看不见的地方只靠它）
+        decay_model: 0
+        voxel_size: 0.05
+        track_unknown_space: false
+        mark_threshold: 0
+        update_footprint_enabled: true   # 清掉车身轮廓内的标记
+        combination_method: 1
+        origin_z: 0.0
+        publish_voxel_map: false
+        transform_tolerance: 0.5
+        mapping_mode: false
+        map_save_duration: 60.0
+        observation_sources: "lidar_mark lidar_clear"
+        lidar_mark:                      # 标记：孤立点过滤后的点云（10-13 实测：车周假障碍 −66%，真障碍保留 95%）
+          data_type: PointCloud2
+          topic: /rslidar_points_scan
+          marking: true
+          clearing: false
+          obstacle_range: 5.0
+          min_obstacle_height: 0.10
+          max_obstacle_height: 2.0
+          expected_update_rate: 0.5
+          observation_persistence: 0.0
+          inf_is_valid: false
+          filter: "voxel"
+          voxel_min_points: 0
+          clear_after_reading: true
+        lidar_clear:                     # 清除：雷达视野（沙漏形）里没再看到的标记加速消失
+          enabled: true
+          data_type: PointCloud2
+          topic: /rslidar_points_filtered
+          marking: false
+          clearing: true
+          max_z: 5.0
+          min_z: 0.3
+          vertical_fov_angle: 0.503      # 雷达实测最低一线 -14.4°，取 ±14.4°
+          vertical_fov_padding: 0.05
+          horizontal_fov_angle: 6.29
+          decay_acceleration: 5.0
+          model_type: 1                  # 1 = 三维雷达
+      inflation_layer:
+        plugin: "nav2_costmap_2d::InflationLayer"
+        cost_scaling_factor: 10.0          # 10-31 用户"局部规划器避障参数调到最小"：原 3.0（10-16 窄门平缓"山谷"）。越大，障碍周围的危险值往外降得越快
+        inflation_radius: 0.46           # 10-31 同上：原 1.2。0.46 = 车身外接圆半径（0.73 x 0.50 + 每边 1 cm），再小 MPPI 的车身碰撞判定会失效
+      always_send_full_costmap: true
+
+global_costmap:
+  global_costmap:
+    ros__parameters:
+      use_sim_time: false
+      update_frequency: 1.0
+      publish_frequency: 0.5
+      global_frame: map
+      robot_base_frame: base_link
+      transform_tolerance: 1.5
+      rolling_window: false
+      track_unknown_space: true
+      footprint: "[[-0.365, -0.25], [-0.365, 0.25], [0.365, 0.25], [0.365, -0.25]]"   # 2026-10-27 改 0.73 x 0.50（130 上 10-21 实测同款底盘 + 中文手册 725×515；原 0.68 x 0.55）
+      footprint_padding: 0.01            # Nav2 默认值，写明：实车外每边再留 1 cm（定位误差）
+      plugins: ["static_layer", "stvl_layer", "inflation_layer"]   # 原 obstacle_layer(/scan)，2026-10-14 改
+      static_layer:
+        plugin: "nav2_costmap_2d::StaticLayer"
+        map_subscribe_transient_local: true
+      # 2026-10-14 局部/全局适配：实时障碍改用与局部代价地图完全相同的点云体素层（同样的点云、高度、15 s 衰减），
+      # 局部看到挡路的东西，全局也看得到，路线失效时会重新规划绕开。原来的 /scan 障碍层（注释保留，可切回）：
+      # obstacle_layer:                    # 实时障碍（/scan，已去车身和孤立点）进全局图，规划能绕开新出现的东西
+      #   plugin: "nav2_costmap_2d::ObstacleLayer"
+      #   enabled: true
+      #   observation_sources: scan
+      #   scan:
+      #     topic: /scan
+      #     data_type: "LaserScan"
+      #     marking: true
+      #     clearing: true
+      #     obstacle_max_range: 6.0
+      #     raytrace_max_range: 8.0
+      #     inf_is_valid: true
+      #     expected_update_rate: 0.5
+      #     observation_persistence: 0.0
+      stvl_layer:
+        plugin: "spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer"
+        enabled: true
+        voxel_decay: 15.0                # 线性衰减：标记 15 s 后消失（雷达看不见的地方只靠它）
+        decay_model: 0
+        voxel_size: 0.05
+        track_unknown_space: false
+        mark_threshold: 0
+        update_footprint_enabled: true   # 清掉车身轮廓内的标记
+        combination_method: 1
+        origin_z: 0.0
+        publish_voxel_map: false
+        transform_tolerance: 0.5
+        mapping_mode: false
+        map_save_duration: 60.0
+        observation_sources: "lidar_mark lidar_clear"
+        lidar_mark:                      # 标记：孤立点过滤后的点云（10-13 实测：车周假障碍 −66%，真障碍保留 95%）
+          data_type: PointCloud2
+          topic: /rslidar_points_scan
+          marking: true
+          clearing: false
+          obstacle_range: 5.0
+          min_obstacle_height: 0.10
+          max_obstacle_height: 2.0
+          expected_update_rate: 0.5
+          observation_persistence: 0.0
+          inf_is_valid: false
+          filter: "voxel"
+          voxel_min_points: 0
+          clear_after_reading: true
+        lidar_clear:                     # 清除：雷达视野（沙漏形）里没再看到的标记加速消失
+          enabled: true
+          data_type: PointCloud2
+          topic: /rslidar_points_filtered
+          marking: false
+          clearing: true
+          max_z: 5.0
+          min_z: 0.3
+          vertical_fov_angle: 0.503      # 雷达实测最低一线 -14.4°，取 ±14.4°
+          vertical_fov_padding: 0.05
+          horizontal_fov_angle: 6.29
+          decay_acceleration: 5.0
+          model_type: 1                  # 1 = 三维雷达
+      inflation_layer:
+        plugin: "nav2_costmap_2d::InflationLayer"
+        cost_scaling_factor: 5.0  # 11-02：缩小全局软代价范围、加快衰减，减少直线路径绕行
+        inflation_radius: 0.8  # 11-02：缩小全局软代价范围、加快衰减，减少直线路径绕行
+      always_send_full_costmap: true

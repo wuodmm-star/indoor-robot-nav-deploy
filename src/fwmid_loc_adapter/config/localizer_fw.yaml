@@ -1,0 +1,18 @@
+# FASTLIO2_ROS2 localizer 在 FW-mid 上的配置（10-28 离线回放用的同一组：207 次配准全成功，臂入镜段 hdl 滑走它没丢）
+# 输入直接用车上原版 FAST-LIO 的输出（不另起 FASTLIO2 的 lio_node）
+cloud_topic: /cloud_registered_body
+odom_topic: /Odometry
+map_frame: map
+local_frame: camera_init
+update_hz: 1.0
+
+rough_scan_resolution: 0.25
+rough_map_resolution: 0.25
+rough_max_iteration: 5
+rough_score_thresh: 0.2
+
+# 10-28：0.1 → 0.2（回放：精度不变——与 0.1 同时刻位置差 0.013 m、refine 分中位 0.021；CPU 28% → 22%）
+refine_scan_resolution: 0.2
+refine_map_resolution: 0.1
+refine_max_iteration: 10
+refine_score_thresh: 0.1

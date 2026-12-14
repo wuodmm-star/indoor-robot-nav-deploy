@@ -1,0 +1,39 @@
+<!-- FW-mid 多点导航行为树（rviz "Waypoint" 模式依次经过多个点时用）：与 navigate_fw_mid.xml 完全同一套流程，
+     只把"规划到一个目标"换成"依次经过多个目标"（已经过的点由 RemovePassedGoals 去掉，写法同 Nav2 自带版）。
+     Nav2 自带的多点行为树要用 behavior_server 没有的插件，不能用自带版（用自带版时 bt_navigator 激活失败，2026-10-13 实测）。
+     恢复动作与单目标版相同：清远处障碍 → 直线后退 0.3 m（2026-10-16 由原地转一整圈改来）。 -->
+<root main_tree_to_execute="MainTree">
+  <BehaviorTree ID="MainTree">
+    <RecoveryNode number_of_retries="2" name="NavigateRecovery">
+      <PipelineSequence name="NavigateWithReplanning">
+        <!-- 2026-10-16 窄门预对正：与单目标行为树一样，只在"路线被挡住（IsPathValid 失败）"或"目标换了"时才重新规划。
+             原来每秒重新规划 + 离途经点 0.7 m 就删掉它：门前摆正点还没到就被删了，重新规划的路线不再先摆正。 -->
+        <RateController hz="1.0">
+          <Fallback>
+            <ReactiveSequence>
+              <Inverter>
+                <GlobalUpdatedGoal/>
+              </Inverter>
+              <IsPathValid path="{path}"/>
+            </ReactiveSequence>
+            <Sequence>
+              <RemovePassedGoals input_goals="{goals}" output_goals="{goals}" radius="0.7"/>
+              <ComputePathThroughPoses goals="{goals}" path="{path}" planner_id="GridBased"/>
+            </Sequence>
+          </Fallback>
+        </RateController>
+        <FollowPath path="{path}" controller_id="FollowPath"/>
+      </PipelineSequence>
+      <ReactiveFallback name="RecoveryFallback">
+        <GoalUpdated/>
+        <RoundRobin name="RecoveryActions">
+          <Sequence name="ClearFarObstacles">
+            <ClearCostmapExceptRegion name="ClearLocalExcept3m" service_name="local_costmap/clear_except_local_costmap" reset_distance="3.0"/>
+            <ClearCostmapExceptRegion name="ClearGlobalExcept3m" service_name="global_costmap/clear_except_global_costmap" reset_distance="3.0"/>
+          </Sequence>
+          <BackUp name="BackUpALittle" backup_dist="0.30" backup_speed="0.05" time_allowance="15"/>
+        </RoundRobin>
+      </ReactiveFallback>
+    </RecoveryNode>
+  </BehaviorTree>
+</root>

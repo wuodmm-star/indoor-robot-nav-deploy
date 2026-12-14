@@ -1,0 +1,5 @@
+<library path="fwmid_crab_controller">
+  <class name="fwmid_crab_controller/CrabController" type="fwmid_crab_controller::CrabController" base_class_type="nav2_core::Controller">
+    <description>Follow a Free2D path with separate forward, reverse and crab translation; preserve heading until the goal.</description>
+  </class>
+</library>

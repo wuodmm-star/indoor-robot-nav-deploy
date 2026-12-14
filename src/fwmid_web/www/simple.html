@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>捡垃圾机器人（简单版）</title>
+<!-- 2026-10-30 用户："前端需要一个新的页面，老的和新的可以选择，新的页面需要老奶奶也能操作"。
+     只有几个大按钮：准备好（开机）、开始捡垃圾、暂停、继续、停下、紧急停车；状态用一句大白话。
+     11-06（59 车）用户："会生成的路线的部分删掉"、"现在运行的点巡逻途径点为主"：开始 = 按车上保存的巡逻路径点走（路径点在完整版里点、保存）；
+     删了多区顺序扫 / 圈数 / 自动覆盖路线。
+     右上角「换成完整版」；完整版顶上有「换成简单版」。选过哪个，下次打开 8090 就直接进哪个（记在这个浏览器）。
+     车上程序一行不改，只用网页服务现有接口（/api/live、/api/status、/api/loc、/api/zone、/api/run）和 rosbridge 指令。 -->
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--fg:#111827;--muted:#4b5563;--line:#d1d5db;--go:#15803d;--goL:#22c55e;--pause:#ea580c;--warn:#c2410c;--bad:#b91c1c;--blue:#1d4ed8;--gray:#6b7280;--stop:#374151;--modal:rgba(0,0,0,.55)}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:#0f1115;--card:#1a1d24;--fg:#f3f4f6;--muted:#cbd5e1;--line:#374151;--stop:#4b5563}}
+:root[data-theme="dark"]{--bg:#0f1115;--card:#1a1d24;--fg:#f3f4f6;--muted:#cbd5e1;--line:#374151;--stop:#4b5563}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:22px/1.45 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;padding-bottom:140px}
+header{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 16px;background:var(--card);border-bottom:2px solid var(--line)}
+header h1{font-size:28px;margin:0;flex:1;min-width:8em}
+.conn{font-size:18px;color:var(--muted);white-space:nowrap}
+.dot{display:inline-block;width:14px;height:14px;border-radius:50%;background:var(--bad);margin-right:6px;vertical-align:-1px}
+.dot.on{background:var(--goL)}
+#switch{font:inherit;font-size:18px;padding:10px 14px;border-radius:12px;border:2px solid var(--line);background:var(--card);color:var(--fg);cursor:pointer}
+main{max-width:760px;margin:0 auto;padding:16px}
+.card{background:var(--card);border:2px solid var(--line);border-radius:18px;padding:20px;margin-bottom:16px}
+#status{display:flex;gap:18px;align-items:center}
+#light{width:64px;height:64px;border-radius:50%;flex:none;background:var(--gray)}
+#light.go{background:var(--goL)}#light.busy{background:var(--blue)}#light.warn{background:var(--pause)}#light.bad{background:var(--bad)}
+#say{font-size:34px;font-weight:800;line-height:1.25}
+#sub{font-size:21px;color:var(--muted);margin-top:6px;white-space:pre-line}
+#bar{height:22px;background:var(--line);border-radius:11px;overflow:hidden;margin-top:16px;display:none}
+#barIn{height:100%;width:0;background:var(--goL);transition:width .5s}
+.counts{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;padding:14px}
+.counts div{border-radius:16px;padding:12px 4px;text-align:center;color:#fff;font-size:21px;font-weight:700}
+.counts b{display:block;font-size:56px;line-height:1.1}
+.c1{background:#1d4ed8}.c2{background:#4b5563}.c3{background:#b91c1c}
+.btns{display:grid;gap:14px}
+.big{display:block;width:100%;min-height:104px;font:inherit;font-size:38px;font-weight:800;border:none;border-radius:20px;color:#fff;cursor:pointer;box-shadow:0 5px 0 rgba(0,0,0,.25)}
+.big:active{transform:translateY(4px);box-shadow:none}
+.big:disabled{opacity:.45;cursor:not-allowed}
+.b-go{background:var(--go)}.b-pause{background:var(--pause)}.b-prep{background:var(--blue)}
+.b-stop{background:var(--stop);min-height:86px;font-size:30px}
+[hidden]{display:none!important}
+#estop{position:fixed;left:0;right:0;bottom:0;min-height:112px;font:inherit;font-size:40px;font-weight:900;background:var(--bad);color:#fff;border:none;border-top:5px solid #7f1d1d;cursor:pointer;z-index:5}
+#estop:active{background:#7f1d1d}
+#modal{position:fixed;inset:0;background:var(--modal);display:flex;align-items:center;justify-content:center;padding:16px;z-index:10}
+#modal .box{background:var(--card);border-radius:20px;padding:24px;max-width:620px;width:100%}
+#mText{font-size:30px;font-weight:700;white-space:pre-line;margin-bottom:20px}
+.mbtns{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.hint{font-size:20px;color:var(--muted);white-space:pre-line}
+#readySay{font-size:30px;font-weight:800}
+@media (max-width:480px){#say{font-size:30px}.counts b{font-size:44px}.big{font-size:34px}}
+</style>
+</head>
+<body>
+<header>
+  <h1>捡垃圾机器人</h1>
+  <span class="conn"><span class="dot" id="dot"></span><span id="conn">连接中…</span></span>
+  <button id="switch" title="换成原来那个功能全的页面（下次打开也进那个）">换成完整版</button>
+</header>
+<main>
+  <div class="card" id="readyCard" hidden>
+    <div id="readySay">机器人还没准备好</div>
+    <div id="readyWhy" class="hint"></div>
+    <button class="big b-prep" id="bPrep" style="margin-top:14px">准备好（开机）</button>
+    <div id="prepMsg" class="hint" style="margin-top:10px"></div>
+  </div>
+  <div class="card">
+    <div id="status"><div id="light"></div><div><div id="say">读取中…</div><div id="sub"></div></div></div>
+    <div id="bar"><div id="barIn"></div></div>
+  </div>
+  <div class="card counts"><div class="c1">可回收<b id="n1">0</b></div><div class="c2">其他垃圾<b id="n2">0</b></div><div class="c3">有害垃圾<b id="n3">0</b></div></div>
+  <div class="btns">
+    <button class="big b-go" id="bStart" hidden>开始捡垃圾</button>
+    <button class="big b-pause" id="bPause" hidden>暂停</button>
+    <button class="big b-go" id="bResume" hidden>继续</button>
+    <button class="big b-stop" id="bStop" hidden>停下（这一轮结束）</button>
+    <button class="big b-prep" id="bObserve" disabled>回到观测位置</button>
+  </div>
+  <p class="hint" id="observeMsg"></p>
+  <p class="hint" id="foot"></p>
+</main>
+<button id="estop">紧急停车</button>
+<div id="modal" hidden><div class="box"><div id="mText"></div>
+  <div class="mbtns"><button class="big b-go" id="mYes">确定</button><button class="big b-stop" id="mNo">不要</button></div></div></div>
+<script src="roslib.min.js"></script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const apiBase = (location.protocol === "file:" || !location.hostname) ? "http://localhost:8090" : "";
+const store = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } },
+                set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* 隐私模式：不记 */ } } };
+store.set("fwmid_ui", "simple");                                         // 打开过简单版：下次进 8090 直接到这里
+$("switch").onclick = () => { store.set("fwmid_ui", "full"); location.href = "index.html?full=1"; };
+
+// ---------- 连车（rosbridge：开始 / 停止、导航目标、急停用） ----------
+let ros = null, T = {};
+const topic = (name, type) => new ROSLIB.Topic({ ros, name, messageType: type });
+function connect() {
+  const url = store.get("fwmid_ws") || (location.hostname ? `ws://${location.hostname}:9090` : "ws://localhost:9090");
+  try { ros = new ROSLIB.Ros({ url }); } catch (e) { setTimeout(connect, 3000); return; }
+  ros.on("connection", () => { T.trash = topic("/trash/command", "std_msgs/msg/String"); T.goal = topic("/goal_pose_raw", "geometry_msgs/msg/PoseStamped");
+    T.cmd = topic("/cmd_vel", "geometry_msgs/msg/Twist"); T.door = topic("/door_prealign/cancel", "std_msgs/msg/Empty"); V.ros = true; render(); });
+  ros.on("close", () => { V.ros = false; render(); setTimeout(connect, 3000); });
+  ros.on("error", () => { V.ros = false; render(); });
+}
+const poseMsg = (x, y, a) => ({ header: { frame_id: "map", stamp: { sec: 0, nanosec: 0 } }, pose: { position: { x, y, z: 0 }, orientation: { x: 0, y: 0, z: Math.sin(a / 2), w: Math.cos(a / 2) } } });
+function trashCmd(c) { if (V.ros && T.trash) T.trash.publish({ data: c }); }
+function cancelOnce() {
+  if (!V.ros) return;
+  T.door.publish({});
+  const zero = { goal_info: { goal_id: { uuid: new Array(16).fill(0) }, stamp: { sec: 0, nanosec: 0 } } };   // 全零 = 取消这个动作的所有目标
+  ["/navigate_to_pose", "/navigate_through_poses", "/spin", "/backup", "/drive_on_heading", "/axis_drive", "/lateral_shift"].forEach(a =>
+    new ROSLIB.Service({ ros, name: a + "/_action/cancel_goal", serviceType: "action_msgs/srv/CancelGoal" }).callService(zero, () => {}, () => {}));
+}
+let hold = null;
+function stopHold() { if (hold) { clearInterval(hold.iv); hold = null; } }
+
+// ---------- 车的状态（拉网页服务） ----------
+const V = { live: false, ros: false, trash: null, trashNode: null, pose: null, cov: null, nav: undefined, status: null, loc: null, zone: null, arm: null, prep: null, prepMsg: "" };
+let covVer = "", planVer = "", rosSeq = 0, liveBusy = false;
+async function pollLive() {
+  if (document.hidden || liveBusy) return;
+  liveBusy = true;
+  try {
+    const j = await (await fetch(`${apiBase}/api/live?since=${rosSeq}&plan_v=${planVer}&cov_v=${covVer}`, { cache: "no-store" })).json();
+    V.live = true; observeLiveAt = Date.now(); rosSeq = j.rosout_seq || rosSeq; planVer = j.plan_ver != null ? j.plan_ver : planVer;
+    if (j.pose) V.pose = { x: j.pose[0], y: j.pose[1], yaw: j.pose[2] };
+    V.nav = (j.nav || {})["/navigate_to_pose"]; V.trashNode = (j.nodes || {}).trash;
+    if (j.arm) { try { V.arm = JSON.parse(j.arm); } catch (e) { } }
+    if (j.trash) { try { V.trash = JSON.parse(j.trash); } catch (e) { } }
+  } catch (e) { V.live = false; }
+  liveBusy = false; render();
+}
+async function getJson(path) { return (await fetch(apiBase + path, { cache: "no-store" })).json(); }
+async function pollStatus() { try { V.status = await getJson("/api/status"); } catch (e) { V.status = null; } render(); }
+async function pollLoc() { try { V.loc = (await getJson("/api/loc")).health || null; } catch (e) { V.loc = null; } }
+async function pollZone() { try { const j = await getJson("/api/zone"); V.zone = j.poly || j.zone || null; } catch (e) { } }   // 10-31 多边形区优先
+const locOk = () => !!(V.loc && (V.loc.level === "好" || V.loc.level === "一般"));
+const navOn = () => !!(V.status && V.status.nav && V.status.nav.running);
+const trashOn = () => !!(V.status && V.status.trash && V.status.trash.running && V.trashNode !== false);
+
+const mis = () => (V.trash && V.trash.mission) || {};   // 车上保存的巡逻路径点任务
+
+// ---------- 大字确认框 ----------
+function ask(text, yes = "确定", no = "不要") {
+  return new Promise(res => {
+    $("mText").textContent = text; $("mYes").textContent = yes; $("mNo").textContent = no; $("mNo").hidden = !no; $("modal").hidden = false;
+    $("mYes").onclick = () => { $("modal").hidden = true; res(true); };
+    $("mNo").onclick = () => { $("modal").hidden = true; res(false); };
+  });
+}
+
+// ---------- 按钮 ----------
+$("bStart").onclick = async () => {
+  if (!V.ros) { await ask("还没连上机器人，等左上角变成「已连上」再按", "知道了", ""); return; }
+  if (!mis().enabled || !(mis().waypoints || []).length) { await ask("还没有设置巡逻路径点。\n请找管理员在完整版里画操作区、点巡逻路径点并保存到机器人。", "知道了", ""); return; }
+  stopHold();
+  if (V.trash && V.trash.state === "PAUSED" && !await ask("现在是暂停。按「重新开始」= 从第 1 个路径点重来；想接着走请按「继续」", "重新开始", "取消")) return;
+  trashCmd("start"); render();
+};
+$("bPause").onclick = () => { trashCmd("pause"); render(); };
+$("bResume").onclick = () => { stopHold(); trashCmd("resume"); render(); };
+$("bStop").onclick = async () => {
+  if (!await ask("车停下（路径点和没捡完的垃圾都记着，之后可以按「继续」）。\n确定要停下吗？", "停下", "不停了")) return;
+  trashCmd("stop"); render();
+};
+$("estop").onclick = () => {                         // 和完整版的急停一样：停捡垃圾、连续 15 秒取消所有导航、连发 2 秒零速。不问，马上停
+  trashCmd("stop"); stopHold();
+  const t0 = Date.now(); cancelOnce();
+  hold = { t0, iv: setInterval(() => { if (Date.now() - t0 > 15000) { stopHold(); render(); return; } cancelOnce(); render(); }, 300) };
+  let k = 0; const iv = setInterval(() => { if (V.ros && T.cmd) T.cmd.publish({ linear: { x: 0, y: 0, z: 0 }, angular: { x: 0, y: 0, z: 0 } }); if (++k > 20) clearInterval(iv); }, 100);
+  render();
+};
+
+// 准备好（开机）：开导航 → 等认准位置（不行就自动定位一次）→ 开捡垃圾（真抓）。每一步都等它真的好了再走下一步
+async function runAction(action) {
+  try { const r = await fetch(apiBase + "/api/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }) });
+        return await r.json(); } catch (e) { return { ok: false, msg: "连不上网页服务" }; }
+}
+async function until(f, sec) { const t0 = Date.now(); while (Date.now() - t0 < sec * 1000) { await pollStatus(); await pollLoc(); if (f()) return true; await new Promise(r => setTimeout(r, 1500)); } return false; }
+function prepSay(s) { V.prepMsg = s; render(); }
+$("bPrep").onclick = async () => {
+  if (V.prep) return;
+  V.prep = true; render();
+  try {
+    if (!navOn()) {
+      prepSay("第 1 步：正在打开导航（大约半分钟）…");
+      const j = await runAction("nav_start");
+      if (j && j.ok === false && !/已经在跑/.test(j.msg || "")) throw "导航打不开：" + (j.msg || "");
+      if (!await until(navOn, 120)) throw "导航两分钟没打开，请找管理员";
+    }
+    prepSay("第 2 步：正在认位置…");
+    if (!await until(locOk, 40)) {
+      prepSay("第 2 步：位置没认准，正在自动找位置（车会停着不动）…");
+      await runAction("relocalize");
+      if (!await until(locOk, 45)) throw "机器人没认准自己在哪。\n请找管理员（完整版里点「自动定位」或设初始位置）";
+    }
+    if (!trashOn()) {
+      if (!await ask("马上要打开捡垃圾，机械臂会伸出来抓垃圾。\n请看一下：机器人旁边没有人、机械臂周围没有东西？", "没有人，打开", "先不开")) throw "还没打开捡垃圾（你点了先不开）";
+      prepSay("第 3 步：正在打开捡垃圾（大约 1 分钟）…");
+      const j = await runAction("trash_grasp");
+      if (j && j.ok === false) throw "捡垃圾打不开：" + (j.msg || "");
+      if (!await until(() => trashOn() && V.trash, 150)) throw "捡垃圾两分钟半没打开，请找管理员";
+    }
+    prepSay("准备好了！可以按「开始捡垃圾」");
+  } catch (e) { prepSay(String(e)); }
+  V.prep = false; render();
+};
+
+// ---------- 画面：一句大白话 + 只显示现在该按的按钮 ----------
+const DOING = { FOUND: "看到垃圾了，正在过去", APPROACH: "看到垃圾了，正在过去", ARRIVE: "正在捡垃圾", OBSERVE: "正在看清楚是什么垃圾", GRASP: "正在捡垃圾", PLACE: "正在把垃圾放进箱子" };
+const RUN_STATES = new Set(["PATROL", "FOUND", "APPROACH", "ARRIVE", "OBSERVE", "GRASP", "PLACE"]);
+function view() {
+  const t = V.trash, M = mis(), mRun = !!M.enabled && !!M.running, paused = !!M.enabled && !mRun && t && t.state === "PAUSED", nW = (M.waypoints || []).length;
+  const r = { light: "", say: "", sub: "", show: [], ready: true, why: "", bar: null };
+  if (!V.live) return Object.assign(r, { light: "bad", say: "连不上机器人", sub: "请看看手机 / 平板连的是不是机器人的 WiFi" });
+  const others = !mRun && t && RUN_STATES.has(t.state);   // 别处（完整版 / 终端）开的
+  if (!mRun && !paused && !others) {
+    const miss = [];
+    if (!navOn()) miss.push("导航没打开"); else if (!locOk()) miss.push("机器人还没认准自己在哪");
+    if (!trashOn()) miss.push("捡垃圾没打开");
+    if (miss.length || !locOk()) { r.ready = false; r.why = miss.join("，"); }
+  }
+  if (!r.ready && !hold) Object.assign(r, { light: "", say: "等准备好了才能捡", sub: "先按上面蓝色的「准备好（开机）」" });
+  else if (hold) { r.light = "bad"; r.say = "已经紧急停车"; r.sub = `${Math.max(0, 15 - Math.round((Date.now() - hold.t0) / 1000))} 秒内车不会动。` + (paused ? "没事了就按「继续」" : ""); }
+  else if (mRun && t) Object.assign(r, { light: t.state === "PATROL" ? "go" : "busy", say: DOING[t.state] || "正在找垃圾", sub: `第 ${Math.min((M.next_index || 0) + 1, nW)} / ${nW} 个路径点` });
+  else if (others) Object.assign(r, { light: "go", say: DOING[t.state] || "正在找垃圾", sub: "（是从完整版开始的，这里只能「停下」）" });
+  else if (paused) Object.assign(r, { light: "warn", say: "暂停了", sub: "要接着捡，按「继续」" });
+  else if (t && t.state === "DONE") Object.assign(r, { light: "go", say: "路径点都走完了！", sub: (t.detail || "").slice(0, 80) });
+  else if (t && t.state === "FAILED") Object.assign(r, { light: "bad", say: "上一次出了点问题", sub: (t.detail || "").slice(0, 80) + "\n可以再按「开始捡垃圾」；不行请找管理员" });
+  else if (!M.enabled || !nW) Object.assign(r, { light: "", say: "还没有巡逻路径点", sub: "请找管理员在完整版里画操作区、点巡逻路径点并保存" });
+  else Object.assign(r, { light: "", say: "车停着", sub: `要捡垃圾，按「开始捡垃圾」：按 ${nW} 个路径点走` });
+  if (t && t.look_only && (mRun || others)) r.sub += (r.sub ? "\n" : "") + "（现在是只看不抓）";
+  if (mRun) r.show = ["bPause", "bStop"];
+  else if (others) r.show = ["bStop"];
+  else if (paused) r.show = ["bResume", "bStop"];
+  else if (r.ready && !hold) r.show = ["bStart"];
+  return r;
+}
+let observeLiveAt = 0, observePendingUntil = 0, observeSeq = 0;
+function observeUi() {
+  const t = V.trash || {}, a = V.arm || {}, o = t.manual_observe || {};
+  if ((o.seq || 0) !== observeSeq) { observePendingUntil = 0; observeSeq = o.seq || 0; }
+  const pending = Date.now() < observePendingUntil, busy = !!o.busy || pending;
+  $("bObserve").disabled = busy || !V.ros || !V.live || Date.now() - observeLiveAt > 3000 ||
+    !["IDLE", "STOPPED", "DONE", "FAILED", "PAUSED"].includes(t.state) || !a.enabled || a.busy || !!t.holding;
+  $("bObserve").textContent = o.busy ? "正在回到观测位置…" : pending ? "请求已发送…" : "回到观测位置";
+  $("observeMsg").textContent = o.busy ? "机械臂正在归位，可按紧急停车中止" :
+    /观测位/.test(t.detail || "") ? t.detail : "车停稳后可让机械臂回到观测位置";
+  $("bStart").disabled = $("bResume").disabled = busy;
+  if (busy) { $("bStop").hidden = false; $("say").textContent = "正在回到观测位置…"; }
+}
+$("bObserve").onclick = () => {
+  observeUi(); if ($("bObserve").disabled) return;
+  stopHold(); observePendingUntil = Date.now() + 8000; trashCmd("observe"); render();
+};
+function render() {
+  $("dot").classList.toggle("on", V.live && V.ros);
+  $("conn").textContent = !V.live ? "连不上" : V.ros ? "已连上" : "连接中…";
+  const r = view();
+  $("light").className = r.light; $("say").textContent = r.say; $("sub").textContent = r.sub;
+  $("bar").style.display = r.bar == null ? "none" : "block"; if (r.bar != null) $("barIn").style.width = (100 * r.bar).toFixed(0) + "%";
+  ["bStart", "bPause", "bResume", "bStop"].forEach(id => { $(id).hidden = !r.show.includes(id); });
+  $("readyCard").hidden = r.ready || !V.live; $("readyWhy").textContent = r.why ? "还差：" + r.why : "";
+  $("bPrep").disabled = !!V.prep; $("bPrep").textContent = V.prep ? "正在准备…" : "准备好（开机）"; $("prepMsg").textContent = V.prepMsg;
+  const tot = (V.trash && V.trash.counts) || { recyclable: 0, non_recyclable: 0, hazardous: 0 };
+  $("n1").textContent = tot.recyclable; $("n2").textContent = tot.non_recyclable; $("n3").textContent = tot.hazardous;
+  $("foot").textContent = "";
+  observeUi();
+}
+setInterval(pollLive, 700); setInterval(pollStatus, 2000); setInterval(pollLoc, 3000); setInterval(pollZone, 10000);
+setInterval(render, 1000);
+connect(); pollLive(); pollStatus(); pollLoc(); pollZone(); render();
+</script>
+</body>
+</html>

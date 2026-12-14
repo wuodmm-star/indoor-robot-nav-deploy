@@ -1,0 +1,21 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>fw_mid_nav</name>
+  <version>1.0.0</version>
+  <description>FW-mid 导航：FAST-LIO 里程计 + 3D 定位（hdl 或 lidar_localization_ros2）+ Nav2(Smac Lattice + MPPI) + STVL 避障。启动、配置、rviz。</description>
+  <maintainer email="none@example.com">fw_mid</maintainer>
+  <license>Apache-2.0</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <exec_depend>fw_mid_bringup</exec_depend>
+  <exec_depend>yhs_can_control</exec_depend>
+  <exec_depend>rslidar_sdk</exec_depend>
+  <exec_depend>fast_lio_robosense</exec_depend>
+  <exec_depend>hdl_localization</exec_depend>
+  <exec_depend>nav2_bringup</exec_depend>
+  <exec_depend>nav2_mppi_controller</exec_depend>
+  <exec_depend>spatio_temporal_voxel_layer</exec_depend>
+  <exec_depend>pointcloud_to_laserscan</exec_depend>
+  <exec_depend>rviz2</exec_depend>
+  <exec_depend>door_prealign</exec_depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

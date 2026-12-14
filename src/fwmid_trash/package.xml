@@ -1,0 +1,12 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>fwmid_trash</name>
+  <version>0.1.0</version>
+  <description>FW-mid 巡视捡垃圾总控（流程照公司 patrol_grasp 原地抓取模式）+ 仿真识别/夹爪替身（2026-10-16）</description>
+  <maintainer email="maintainer@example.com">maintainer</maintainer>
+  <license>Apache-2.0</license>
+  <exec_depend>rclpy</exec_depend><exec_depend>nav2_msgs</exec_depend><exec_depend>control_msgs</exec_depend><exec_depend>vision_msgs</exec_depend>
+  <exec_depend>cv_bridge</exec_depend><exec_depend>message_filters</exec_depend><exec_depend>gazebo_msgs</exec_depend><exec_depend>tf2_ros</exec_depend>
+  <exec_depend>tf2_geometry_msgs</exec_depend><exec_depend>std_srvs</exec_depend><exec_depend>fw_mid_arm_description</exec_depend><exec_depend>fwmid_tf_cpp</exec_depend>
+  <export><build_type>ament_python</build_type></export>
+</package>
